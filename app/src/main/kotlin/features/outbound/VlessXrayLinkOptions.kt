@@ -22,11 +22,15 @@ import kotlinx.serialization.json.put
 
 /**
  * The transport for the link options sing-box has no equivalent for: XHTTP,
- * mKCP, RAW with header camouflage, and gRPC with authority or multi mode.
+ * XDRIVE, mKCP, RAW with header camouflage, and gRPC with authority or multi mode.
  * Null for everything else, which the shared link transport handles.
  */
 internal fun vlessXrayLinkTransport(query: Map<String, List<String>>): JsonObject? {
     return when (query.param("type", "network").lowercase()) {
+        "xdrive" -> buildJsonObject {
+            put("type", "xdrive")
+        }
+
         "kcp", "mkcp" -> buildJsonObject {
             put("type", "mkcp")
             putParam("header_type", query.param("headerType").takeUnless { it.equals("none", ignoreCase = true) })
@@ -210,6 +214,8 @@ private fun JsonObject.vlessXrayTransportShareParameters(): List<Pair<String, St
         if (hosts.isNotEmpty()) add("host" to hosts.joinToString(","))
     }
     return when (text("type").lowercase()) {
+        "xdrive" -> listOf("type" to "xdrive")
+
         "mkcp" -> buildList {
             add("type" to "kcp")
             addText("headerType", "header_type")

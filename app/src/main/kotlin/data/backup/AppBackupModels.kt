@@ -15,7 +15,6 @@ import app.SingBoxRouteRuleState
 import app.SingBoxSelectorTypeSelector
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.SerialName
-import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 
 internal const val AppBackupFormat = "asteriskbox-backup"
@@ -59,6 +58,7 @@ internal data class AppBackupSettings(
     val hideLauncherIcon: Boolean = BackupDefaults.hideLauncherIcon,
     val autoHideNavigationBar: Boolean = BackupDefaults.autoHideNavigationBar,
     val navigationBarStyle: Int = BackupDefaults.navigationBarStyle,
+    val mainSwitchLocation: Int = BackupDefaults.mainSwitchLocation,
     val outboundListLayout: Int = BackupDefaults.outboundListLayout,
     val outboundListSort: Int = BackupDefaults.outboundListSort,
     val selectorSelections: Map<String, String> = BackupDefaults.selectorSelections,
@@ -82,6 +82,7 @@ internal data class AppBackupSettings(
     val localProxyListenAllInterfaces: Boolean = BackupDefaults.localProxyListenAllInterfaces,
     val localProxyUsername: String = BackupDefaults.localProxyUsername,
     val localProxyPassword: String = BackupDefaults.localProxyPassword,
+    val enableVpnPrivateAddressBypass: Boolean = BackupDefaults.enableVpnPrivateAddressBypass,
     val enableVpnAppendHttpProxy: Boolean = BackupDefaults.enableVpnAppendHttpProxy,
     val enableVpnHevTun: Boolean = BackupDefaults.enableVpnHevTun,
     val tunMtu: String = BackupDefaults.tunMtu,
@@ -189,10 +190,11 @@ internal data class AppBackupOutboundGroup(
     val id: Int = 0,
     val name: String = "",
     val url: String = "",
+    val aliasFilter: String = "",
     val userAgent: String = "",
     val detour: String = "",
+    val landing: String = "",
     val updateInterval: String = "",
-    @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     val hwid: String? = null,
     val requestHeaders: Map<String, String>? = null,

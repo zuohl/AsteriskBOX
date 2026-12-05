@@ -9,6 +9,7 @@ import android.content.SharedPreferences
 import androidx.core.content.edit
 import app.AppState
 import app.modes.normalizeNetworkActivityStyle
+import app.modes.normalizeMainSwitchLocation
 import app.modes.normalizeNavigationBarStyle
 import features.settings.withNormalizedConnectionTestSettings
 import features.settings.servicecontrol.ServiceControlSchedule
@@ -67,6 +68,9 @@ internal class AppSettingsPreferences(
             ),
             navigationBarStyle = normalizeNavigationBarStyle(
                 preferences.getInt(KeyNavigationBarStyle, defaults.navigationBarStyle),
+            ),
+            mainSwitchLocation = normalizeMainSwitchLocation(
+                preferences.getInt(KeyMainSwitchLocation, defaults.mainSwitchLocation),
             ),
             outboundListLayout = preferences.getInt(
                 KeyOutboundListLayout,
@@ -145,6 +149,10 @@ internal class AppSettingsPreferences(
                 KeyLocalProxyPassword,
                 defaults.localProxyPassword,
             ) ?: defaults.localProxyPassword,
+            enableVpnPrivateAddressBypass = preferences.getBoolean(
+                KeyEnableVpnPrivateAddressBypass,
+                defaults.enableVpnPrivateAddressBypass,
+            ),
             enableVpnAppendHttpProxy = preferences.getBoolean(
                 KeyEnableVpnAppendHttpProxy,
                 defaults.enableVpnAppendHttpProxy,
@@ -178,7 +186,10 @@ internal class AppSettingsPreferences(
                 defaults.enableAutoConnect,
             ),
             enableResourceAutoUpdate = preferences.getBoolean(KeyEnableResourceAutoUpdate, defaults.enableResourceAutoUpdate),
-            enableResourceCoreAutoUpdate = preferences.getBoolean(KeyEnableResourceCoreAutoUpdate, defaults.enableResourceCoreAutoUpdate),
+            enableResourceCoreAutoUpdate = preferences.getBoolean(
+                KeyEnableResourceCoreAutoUpdate,
+                defaults.enableResourceCoreAutoUpdate,
+            ),
             resourceAutoUpdateInterval = preferences.getString(KeyResourceAutoUpdateInterval, defaults.resourceAutoUpdateInterval)
                 ?: defaults.resourceAutoUpdateInterval,
             resourceFileSource = preferences.getInt(
@@ -463,6 +474,7 @@ internal const val KeyAllowScreenshots = "allow_screenshots"
 internal const val KeyHideLauncherIcon = "hide_launcher_icon"
 internal const val KeyAutoHideNavigationBar = "auto_hide_navigation_bar"
 internal const val KeyNavigationBarStyle = "navigation_bar_style"
+internal const val KeyMainSwitchLocation = "main_switch_location"
 private const val KeySubscriptionHwid = "subscription_hwid"
 internal const val KeyOutboundListLayout = "outbound_list_layout"
 internal const val KeyOutboundListSort = "outbound_list_sort"
@@ -488,6 +500,7 @@ internal const val KeyEnableDynamicLocalProxyPort = "enable_dynamic_local_proxy_
 internal const val KeyLocalProxyListenAllInterfaces = "local_proxy_listen_all_interfaces"
 internal const val KeyLocalProxyUsername = "local_proxy_username"
 internal const val KeyLocalProxyPassword = "local_proxy_password"
+internal const val KeyEnableVpnPrivateAddressBypass = "enable_vpn_private_address_bypass"
 internal const val KeyEnableVpnAppendHttpProxy = "enable_vpn_append_http_proxy"
 internal const val KeyEnableVpnHevTun = "enable_vpn_hev_tun"
 internal const val KeyTunMtu = "tun_mtu"
