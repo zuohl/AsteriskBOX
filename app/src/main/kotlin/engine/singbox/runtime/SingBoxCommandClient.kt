@@ -57,7 +57,7 @@ internal class SingBoxCommandClient(
     private val listener: SingBoxCommandListener,
 ) : CommandClientHandler {
     private val access = Any()
-    private val logWriter = SingBoxCommandLogWriter()
+    private val logWriter by lazy { SingBoxCommandLogWriter() }
     private var client: CommandClient? = null
     private var connections: Connections = Libbox.newConnections()
     private val modeMutex = Mutex()
@@ -84,6 +84,13 @@ internal class SingBoxCommandClient(
             statusInterval = StatusIntervalNanos
         }
         connect(options)
+    }
+
+    fun connectStatusOnly() {
+        connect(CommandClientOptions().apply {
+            addCommand(Libbox.CommandStatus)
+            statusInterval = StatusIntervalNanos
+        })
     }
 
     private fun connect(options: CommandClientOptions) {
