@@ -19,14 +19,14 @@ import features.boot.BootAutoConnect
 import data.AndroidAppStateStore
 import data.AppSettingsPreferences
 import engine.singbox.config.validateSingBoxRuntimeConfiguration
-import features.outbound.parseOutboundImportContent
-import features.outbound.singBoxOutboundConfigFormatter
-import features.outbound.AndroidOutboundPinger
-import features.outbound.OutboundListProjectionCache
-import features.outbound.OutboundCommandResult
-import features.outbound.OutboundPingRuntimeRepository
-import features.outbound.OutboundRepository
-import features.outbound.OutboundStateGateway
+import features.outbound.usecase.parseOutboundImportContent
+import features.outbound.usecase.importer.singBoxOutboundConfigFormatter
+import features.outbound.runtime.AndroidOutboundPinger
+import features.outbound.list.OutboundListProjectionCache
+import features.outbound.usecase.OutboundCommandResult
+import features.outbound.runtime.OutboundPingRuntimeRepository
+import features.outbound.usecase.OutboundRepository
+import features.outbound.usecase.OutboundStateGateway
 import features.logs.AndroidAppLogger
 import features.monitoring.MonitoringRepository
 import features.monitoring.overlay.ConnectionMonitorOverlay
@@ -253,7 +253,10 @@ class AsteriskApplication : Application(), SingletonImageLoader.Factory {
             updatesBusy = resourceFileUpdateCoordinator.state.map { state -> state.isBusy },
             apply = ::applyConfigurationToRunningCore,
             reportFailure = { error ->
-                AndroidAppLogger.error(RunningConfigurationLogTag, "Automatic configuration apply failed", error)
+                AndroidAppLogger.error(
+                    RunningConfigurationLogTag,
+                    "Automatic configuration apply failed type=${error.javaClass.simpleName}",
+                )
             },
         )
     }
@@ -298,9 +301,10 @@ class AsteriskApplication : Application(), SingletonImageLoader.Factory {
                     useCase.isRunning(snapshot)?.let { running ->
                         stateStore.update { state -> state.copy(proxyRunning = running) }
                     }
-                    AndroidToastTipNotifier(applicationContext).showError(
+                    AndroidToastTipNotifier(applicationContext).showStartFailure(
                         result.error,
-                        getString(R.string.proxy_service_auto_apply_failed),
+                        snapshot.runMode,
+                        R.string.proxy_service_auto_apply_failed,
                     )
                 }
             }

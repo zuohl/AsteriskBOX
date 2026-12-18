@@ -4,6 +4,7 @@
 package engine.singbox.plugin
 
 import engine.singbox.config.encodeSingBoxJson
+import engine.singbox.config.updated
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -17,8 +18,13 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import utils.SingBoxTlsFingerprints
 import utils.booleanOrNull
+import utils.canonicalTlsFingerprint
+import utils.echLinkValue
 import utils.intOrNull
+import utils.putIfNotBlank
+import utils.stringListValue
 import utils.stringOrEmpty
 
 /*
@@ -61,12 +67,59 @@ internal fun JsonObject.usesXdriveTransport(tag: String): Boolean {
     return (network as? JsonPrimitive)?.contentOrNull.equals("xdrive", ignoreCase = true)
 }
 
+private fun JsonObject.hasTransportHeader(): Boolean =
+    stringOrEmpty("header_type").let { it.isNotBlank() && !it.equals("none", ignoreCase = true) }
+
+internal fun JsonObject.normalizedVlessTransport(): JsonObject {
+    if (stringOrEmpty("type") != "vless") return this
+    val transport = this["transport"] as? JsonObject ?: return this
+    when (transport.stringOrEmpty("type").lowercase()) {
+        "raw", "tcp" -> {
+            val raw = transport.takeIf { it.hasTransportHeader() }?.updated("type", JsonPrimitive("raw"))
+            return updated("transport", raw)
+        }
+        "xdrive" -> {
+            if (transport.stringOrEmpty("service") != "Google Drive") return this
+            return updated("transport", transport.updated("service", JsonPrimitive("google-drive")))
+        }
+        "mkcp", "kcp" -> Unit
+        else -> return this
+    }
+    val cleaned = JsonObject(transport - setOf("header_type", "seed", "host")).updated("type", JsonPrimitive("mkcp"))
+    val result = updated("transport", cleaned)
+    if (this["xray_finalmask"].isPresentObject() ||
+        (!transport.hasTransportHeader() && transport.stringOrEmpty("seed").isBlank())
+    ) return result
+    return result.updated("xray_finalmask", buildJsonObject { put("udp", transport.legacyKcpMasks()) })
+}
+
+private fun JsonObject.legacyKcpMasks(): JsonArray {
+    fun legacyMask(header: String = "", value: String? = null) = buildJsonObject {
+        put("type", "mkcp-legacy")
+        if (header.isNotBlank() || !value.isNullOrBlank()) {
+            putJsonObject("settings") {
+                putIfNotBlank("header", header)
+                putIfNotBlank("value", value)
+            }
+        }
+    }
+
+    val header = stringOrEmpty("header_type").trim().lowercase().let { if (it == "wechat-video") "wechat" else it }
+    return JsonArray(buildList {
+        add(legacyMask(value = stringOrEmpty("seed")))
+        if (header.isNotBlank() && header != "none") {
+            val domain = if (header == "dns") this@legacyKcpMasks["host"].vlessListValues().firstOrNull() else null
+            add(legacyMask(header, domain))
+        }
+    })
+}
+
 internal fun JsonObject.xrayOnlyVlessTransportFeatures(): List<String> = buildList {
     val transport = this@xrayOnlyVlessTransportFeatures["transport"] as? JsonObject
     when (transport?.stringOrEmpty("type")?.lowercase()) {
         "xdrive" -> add("XDRIVE")
         "mkcp" -> add("mKCP")
-        "raw" -> add("RAW header")
+        "raw", "tcp" -> if (transport.hasTransportHeader()) add("RAW header")
         "grpc" -> {
             if (transport.stringOrEmpty("authority").isNotBlank()) add("gRPC authority")
             if (transport.isTrue("multi_mode")) add("gRPC multiMode")
@@ -74,15 +127,33 @@ internal fun JsonObject.xrayOnlyVlessTransportFeatures(): List<String> = buildLi
     }
 }
 
+private const val XrayVisionUdp443 = "xtls-rprx-vision-udp443"
+
+/** Prefer native Vision on import unless another option already requires Xray. */
+internal fun JsonObject.withPreferredVlessImportFlow(): JsonObject {
+    if (stringOrEmpty("type") != "vless" || stringOrEmpty("flow") != XrayVisionUdp443) return this
+    val native = updated("flow", JsonPrimitive("xtls-rprx-vision"))
+    return if (native.xrayOnlyVlessFeatures().isEmpty()) native else this
+}
+
 /** The Xray-only features [this] vless outbound uses; empty when the built-in core can run it. */
 internal fun JsonObject.xrayOnlyVlessFeatures(): List<String> = buildList {
     addAll(xrayOnlyVlessTransportFeatures())
+    if (stringOrEmpty("flow") == XrayVisionUdp443) add(XrayVisionUdp443)
     val encryption = stringOrEmpty("encryption")
     if (encryption.isNotBlank() && !encryption.equals("none", ignoreCase = true)) add("VLESS Encryption")
-    val tls = this@xrayOnlyVlessFeatures["tls"] as? JsonObject
+    val tls = (this@xrayOnlyVlessFeatures["tls"] as? JsonObject)?.takeIf { it.isTrue("enabled") }
+    val utls = tls?.get("utls") as? JsonObject
+    if (utls?.isTrue("enabled") == true) {
+        val fingerprint = utls.stringOrEmpty("fingerprint").canonicalTlsFingerprint()
+        if (fingerprint.isNotBlank() && fingerprint !in SingBoxTlsFingerprints) add("uTLS fingerprint")
+    }
+    val ech = tls?.get("ech") as? JsonObject
+    if (ech?.isTrue("enabled") == true && ech.stringListValue("config").any { "://" in it }) add("DNS ECH")
+    if (',' in tls?.stringOrEmpty("certificate_server_name").orEmpty()) add("verifyPeerCertByName")
     if (tls?.stringOrEmpty("pinned_peer_cert_sha256").orEmpty().isNotBlank()) add("pinnedPeerCertSha256")
     val reality = tls?.get("reality") as? JsonObject
-    if (reality?.stringOrEmpty("mldsa65_verify").orEmpty().isNotBlank()) add("ML-DSA-65")
+    if (reality?.isTrue("enabled") == true && reality.stringOrEmpty("mldsa65_verify").isNotBlank()) add("ML-DSA-65")
     if (this@xrayOnlyVlessFeatures["xray_finalmask"].isPresentObject()) add("finalmask")
     if (this@xrayOnlyVlessFeatures["xray_stream_settings"].isPresentObject()) add("streamSettings")
 }
@@ -99,13 +170,22 @@ internal fun JsonObject.withoutXrayVlessExtensions(): JsonObject {
     (outbound["tls"] as? JsonObject)?.let { tls ->
         val stripped = tls.toMutableMap()
         stripped.remove("pinned_peer_cert_sha256")
+        (tls["utls"] as? JsonObject)?.let { utls ->
+            val fingerprint = utls.stringOrEmpty("fingerprint")
+            val canonical = fingerprint.canonicalTlsFingerprint()
+            if (canonical != fingerprint) stripped["utls"] = utls.updated("fingerprint", JsonPrimitive(canonical))
+        }
         (stripped["reality"] as? JsonObject)?.let { reality ->
             stripped["reality"] = JsonObject(reality - setOf("spider_x", "mldsa65_verify"))
         }
         outbound["tls"] = JsonObject(stripped)
     }
     (outbound["transport"] as? JsonObject)?.let { transport ->
-        outbound["transport"] = JsonObject(transport - setOf("authority", "multi_mode"))
+        if (transport.stringOrEmpty("type").lowercase() in setOf("raw", "tcp") && !transport.hasTransportHeader()) {
+            outbound.remove("transport")
+        } else {
+            outbound["transport"] = JsonObject(transport - setOf("authority", "multi_mode"))
+        }
     }
     return JsonObject(outbound)
 }
@@ -113,6 +193,7 @@ internal fun JsonObject.withoutXrayVlessExtensions(): JsonObject {
 private val VlessPluginUnsupportedTlsFields = listOf(
     "certificate",
     "certificate_path",
+    "certificate_sha256",
     "certificate_public_key_sha256",
     "client_certificate",
     "client_certificate_path",
@@ -125,7 +206,10 @@ internal fun JsonObject.requireSupportedByVlessPlugin(tag: String) {
     require(!((this["multiplex"] as? JsonObject)?.isTrue("enabled") ?: false)) {
         "VLESS plugin outbound $tag does not support multiplex; UDP always uses XUDP"
     }
-    val tls = this["tls"] as? JsonObject
+    val tls = (this["tls"] as? JsonObject)?.takeIf { it.isTrue("enabled") }
+    require((tls?.get("reality") as? JsonObject)?.isTrue("enabled") != true ||
+        (tls["ech"] as? JsonObject)?.isTrue("enabled") != true
+    ) { "VLESS plugin outbound $tag cannot combine REALITY and ECH" }
     require(!(tls?.isTrue("insecure") ?: false)) {
         "VLESS plugin outbound $tag does not support insecure TLS; pin the certificate instead"
     }
@@ -156,6 +240,7 @@ internal fun buildVlessConfig(
 ): String {
     val uuid = outbound.stringOrEmpty("uuid")
     require(uuid.isNotBlank()) { "VLESS outbound $tag needs a uuid" }
+    val normalized = outbound.normalizedVlessTransport()
     val vless = buildJsonObject {
         put("type", "vless")
         put("tag", tag)
@@ -165,23 +250,27 @@ internal fun buildVlessConfig(
         copyString(outbound, "flow")
         copyString(outbound, "encryption")
         copyString(outbound, "packet_encoding")
-        (outbound["tls"] as? JsonObject)?.let { tls ->
+        (outbound["tls"] as? JsonObject)?.takeIf { it.isTrue("enabled") }?.let { tls ->
             putJsonObject("tls") {
                 put("enabled", tls.isTrue("enabled"))
                 copyString(tls, "server_name")
                 copyList(tls, "alpn")
                 copyString(tls, "certificate_server_name")
-                copyString(tls, "pinned_peer_cert_sha256")
+                val pins = tls.stringOrEmpty("pinned_peer_cert_sha256").ifBlank { tls.stringOrEmpty("certificate_pin_sha256") }
+                if (pins.isNotBlank()) put("pinned_peer_cert_sha256", pins)
                 (tls["utls"] as? JsonObject)?.let { utls ->
                     putJsonObject("utls") {
                         put("enabled", utls.isTrue("enabled"))
-                        copyString(utls, "fingerprint")
+                        putIfNotBlank("fingerprint", utls.stringOrEmpty("fingerprint").canonicalTlsFingerprint())
                     }
                 }
                 (tls["ech"] as? JsonObject)?.let { ech ->
                     putJsonObject("ech") {
                         put("enabled", ech.isTrue("enabled"))
-                        copyPem(ech, "config")
+                        val configs = ech.stringListValue("config")
+                        if (ech.isTrue("enabled") && configs.isNotEmpty()) {
+                            put("config", JsonArray(listOf(JsonPrimitive(echLinkValue(configs, allowDns = true)))))
+                        }
                     }
                 }
                 (tls["reality"] as? JsonObject)?.let { reality ->
@@ -193,12 +282,13 @@ internal fun buildVlessConfig(
                 }
             }
         }
-        (outbound["transport"] as? JsonObject)?.let { transport ->
+        val transport = normalized["transport"] as? JsonObject
+        if (transport != null) {
             putJsonObject("transport") {
                 val type = transport.stringOrEmpty("type")
                 val usesXdrive = type.equals("xdrive", ignoreCase = true)
                 put("type", if (usesXdrive) "xdrive" else type)
-                listOf("path", "service_name", "authority", "mode", "early_data_header_name", "header_type", "seed")
+                listOf("path", "service_name", "authority", "mode", "early_data_header_name", "header_type")
                     .forEach { name -> copyString(transport, name) }
                 copyList(transport, "host")
                 (transport["headers"] as? JsonObject)?.let { headers -> put("headers", headers) }
@@ -215,7 +305,13 @@ internal fun buildVlessConfig(
                 }
             }
         }
-        outbound.jsonObjectField("xray_finalmask", tag)?.let { mask -> put("xray_finalmask", mask) }
+        val mask = normalized.jsonObjectField("xray_finalmask", tag)
+        // An empty UDP list disables the implicit XOR mask in older VLESS plugins.
+        if (transport?.stringOrEmpty("type") == "mkcp" && mask?.get("udp") == null) {
+            put("xray_finalmask", (mask ?: JsonObject(emptyMap())).updated("udp", JsonArray(emptyList())))
+        } else if (mask != null) {
+            put("xray_finalmask", mask)
+        }
         outbound.jsonObjectField("xray_stream_settings", tag)?.let { stream -> put("xray_stream_settings", stream) }
     }
     return encodeSingBoxJson(
@@ -257,14 +353,6 @@ private fun JsonObjectBuilder.copyList(source: JsonObject, name: String) {
 }
 
 /** A PEM-like option kept whole: a string, or an array of its lines. */
-private fun JsonObjectBuilder.copyPem(source: JsonObject, name: String) {
-    when (val element = source[name]) {
-        is JsonArray -> put(name, element)
-        is JsonPrimitive -> element.contentOrNull?.takeIf(String::isNotBlank)?.let { value -> put(name, value) }
-        else -> Unit
-    }
-}
-
 /** An object option the editor may store as JSON text; null when unset. */
 private fun JsonObject.jsonObjectField(name: String, tag: String): JsonObject? = when (val element = this[name]) {
     null -> null

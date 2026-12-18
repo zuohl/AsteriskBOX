@@ -96,8 +96,8 @@
     <string name="home_run_mode_tproxy" translatable="false">TPROXY</string>
     <string name="home_run_mode_tun" translatable="false">TUN</string>
     <string name="home_run_mode_tun2socks" translatable="false">TUN2SOCKS</string>
-    <string name="home_service_disabled">Service disabled</string>
-    <string name="home_service_enabled">Service enabled</string>
+    <string name="home_service_disabled">Stopped</string>
+    <string name="home_service_enabled">Running</string>
     <string name="home_service_start">Start service</string>
     <string name="home_service_applying">Applying…</string>
     <string name="home_service_starting">Starting…</string>
@@ -107,7 +107,6 @@
     <string name="home_traffic_today">Today</string>
     <string name="home_value_unavailable">—</string>
     <string name="sing_box_dashboard_network_detection_checking">Checking…</string>
-    <string name="sing_box_dashboard_start_failed">Failed to start proxy</string>
     <string name="sing_box_dashboard_stop_failed">Failed to stop proxy</string>
     <string name="sing_box_mode_direct">Direct</string>
     <string name="sing_box_mode_global">Global</string>
@@ -538,8 +537,11 @@
     <string name="outbound_search_empty">No matching outbounds</string>
     <string name="outbound_search_empty_summary">Try other remarks, protocol, or server.</string>
     <string name="outbound_share_json">Copy JSON</string>
+    <string name="outbound_share_mieru_full_url">Copy full Mieru URL</string>
     <string name="outbound_share_qr">Generate QR code</string>
+    <string name="outbound_share_summary">%1$s · Links %2$d · Skipped %3$d</string>
     <string name="outbound_share_url">Copy URL</string>
+    <string name="outbound_share_xdrive_notice">XDRIVE links omit storage settings and secrets. Complete them after import.</string>
     <string name="outbound_sort">Sort</string>
     <string name="outbound_sort_latency">PING latency</string>
     <string name="outbound_sort_original">Manual order</string>
@@ -552,6 +554,7 @@
     <string name="outbound_choice_type_endpoint">Endpoint</string>
     <string name="outbound_choice_with_group">%1$s (%2$s)</string>
     <string name="outbound_choice_with_type">%1$s (%2$s)</string>
+    <string name="outbound_editor_field_invalid">Invalid value for %1$s</string>
     <string name="outbound_editor_field_required">%1$s is required</string>
     <string name="outbound_editor_http_path_host_conflict">Set either a request path or a Host header.</string>
     <string name="outbound_editor_http_version_auto">Automatic</string>
@@ -562,6 +565,7 @@
     <string name="outbound_editor_key_value_empty">No entries</string>
     <string name="outbound_editor_list_hint">One item per line; commas are also accepted</string>
     <string name="outbound_editor_port_invalid">Port must be between 1 and 65535</string>
+    <string name="outbound_editor_reality_ech_conflict">REALITY and ECH cannot be enabled together.</string>
     <string name="outbound_editor_reference_unavailable">The selected %1$s is unavailable</string>
     <string name="outbound_editor_section_dial">Dial</string>
     <string name="outbound_editor_section_dial_summary">Optional interface, resolver, timeout, and network strategy</string>
@@ -688,7 +692,6 @@
     <string name="outbound_field_minimum_padding">Minimum padding (%)</string>
     <string name="outbound_field_minimum_streams">Minimum streams</string>
     <string name="outbound_field_minimum_tls_version">Minimum TLS version</string>
-    <string name="outbound_field_mkcp_seed">mKCP seed</string>
     <string name="outbound_field_multiplex">Multiplex</string>
     <string name="outbound_field_multiplex_mode">Multiplex mode</string>
     <string name="outbound_field_multiplex_protocol">Multiplex protocol</string>
@@ -1257,6 +1260,7 @@
     <string name="proxy_error_dialog_mode_title">Mode: %1$s</string>
     <string name="proxy_error_dialog_occurred_at">Time: %1$s</string>
     <string name="proxy_error_dialog_service_log">Start log</string>
+    <string name="proxy_start_failed_open_app">Proxy failed to start. Open the app for details.</string>
     <string name="proxy_error_dialog_title">Failed to start proxy</string>
     <!-- Proxy error: eBPF socket_assign data plane unavailable (confirmed on kernel 4.19 + KernelSU Next) -->
     <string name="proxy_error_ebpf_tc_unsupported_explanation">The eBPF socket_assign data plane needs veth devices and TC attachment support. This kernel refuses to create a veth pair (EOPNOTSUPP).</string>
@@ -1309,6 +1313,7 @@
     <string name="error_tun2socks_start_failed">Failed to start TUN2SOCKS mode: %1$s</string>
     <string name="error_tun_root_required">ROOT access is required for TUN mode</string>
     <string name="error_tun_start_failed">Failed to start TUN mode: %1$s</string>
+    <string name="root_runtime_busy">The ROOT proxy service is busy. Try again in a moment.</string>
     <string name="root_foreign_owner_conflict">The ROOT proxy service is being used by %1$s. Stop it in %1$s and try again.</string>
     <string name="settings_app_list_enhancement">Application list enhancement</string>
     <string name="settings_app_list_enhancement_summary">Route system DNS by app list; isolate caches</string>
@@ -1411,7 +1416,7 @@
     <string name="settings_ignored_interfaces">Ignored interfaces</string>
     <string name="settings_ignored_interfaces_empty">No ignored interfaces configured</string>
     <string name="settings_ignored_interfaces_input">Interface selectors</string>
-    <string name="settings_ignored_interfaces_invalid">Use 1–15 letters, digits, _, . or -. A single + is allowed only at the end.</string>
+    <string name="settings_ignored_interfaces_invalid">Use 1–15 UTF-8 bytes. Avoid spaces, control characters, slashes, quotes and backslashes. Enter a name before +.</string>
     <string name="settings_ignored_interfaces_none">Not selected</string>
     <string name="settings_ignored_interfaces_selected">Selected: {interfaces}</string>
     <string name="settings_ignored_interfaces_summary">Enter one interface name per item. Add + at the end to match a prefix, for example wlan+.</string>
