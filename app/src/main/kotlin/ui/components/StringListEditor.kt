@@ -63,8 +63,8 @@ internal fun StringListEditor(
     title: String,
     values: List<String>,
     onValuesChange: (List<String>) -> Unit,
-    emptyText: String,
     modifier: Modifier = Modifier,
+    emptyText: String = stringResource(R.string.string_list_empty),
     description: String? = null,
     validateInput: (String) -> String? = { null },
     normalizeInput: (String) -> String = String::trim,
@@ -437,7 +437,13 @@ private fun StringListBulkEditorSheet(
             )
         },
     ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .sheetBottomInsetPadding()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
+        ) {
             AsteriskNoWrapTextField(
                 value = value,
                 onValueChange = onValueChange,

@@ -29,15 +29,10 @@ import app.navigation.Route
 import app.nextAvailableDnsRuleId
 import app.selectablePreferredByDnsServers
 import engine.singbox.config.sanitized
-import engine.singbox.config.validateSingBoxRuntimeConfiguration
-import features.logs.FailureLogContext
-import features.logs.reportFailure
 import features.resources.runtime.singBoxRuleSetFiles
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
+import features.singbox.tryCommitRuleConfiguration
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import app.R
 import ui.components.EditorPagePane
@@ -174,42 +169,15 @@ internal fun DnsRuleEditorPage(
         saving = true
         scope.launch {
             try {
-                val committed = validateAndCommitDnsRuleState(
-                    baseState = baseState,
-                    candidateState = candidateState,
-                    validate = { candidate ->
-                        withContext(Dispatchers.IO) {
-                            validateSingBoxRuntimeConfiguration(context, candidate)
-                        }
-                    },
-                    commit = { expected, next ->
-                        var didCommit = false
-                        updateAppState { current ->
-                            if (current === expected) {
-                                didCommit = true
-                                next
-                            } else {
-                                current
-                            }
-                        }
-                        didCommit
-                    },
+                val committed = tryCommitRuleConfiguration(
+                    context, baseState, candidateState, updateAppState,
+                    operation = "save_dns_rule",
                 )
                 if (committed) {
                     navigator.pop()
                 } else {
                     tipNotifier.show(saveFailedMessage)
                 }
-            } catch (error: Throwable) {
-                if (error is CancellationException) throw error
-                reportFailure(
-                    context = FailureLogContext(
-                        operation = "save_dns_rule",
-                        stage = "validate",
-                    ),
-                    error = error,
-                )
-                tipNotifier.show(saveFailedMessage)
             } finally {
                 saving = false
             }
@@ -236,7 +204,7 @@ internal fun DnsRuleEditorPage(
         onEditChild = ::editChild,
         nested = nested,
         editorPane = if (nested) null else EditorPagePane(
-            title = stringResource(R.string.dns_management_title),
+            title = stringResource(R.string.settings_dns_management),
             entries = appState.dnsRules.mapIndexed { index, rule ->
                 EditorListItem(rule.id, rule.remarks.ifBlank { "$unnamedRule ${index + 1}" })
             },

@@ -3,18 +3,18 @@
 
 package features.settings.sheets
 
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.R
-import features.dns.sanitized
 import ui.components.AsteriskCancelButton
 import ui.components.AsteriskSaveButton
-import ui.icons.AsteriskIcons as Icons
 import ui.components.StringListEditor
+import ui.components.sheetBottomInsetPadding
 import engine.network.isCidrAddress
 import androidx.compose.ui.res.stringResource
 import ui.text.formatTemplate
@@ -45,7 +45,7 @@ internal fun PrivateAddressBottomSheet(
     onSave: (List<String>) -> Unit,
 ) {
     val sanitizedCidrs = selectedCidrs.sanitizePrivateAddressCidrs()
-    val invalidMessage = stringResource(R.string.settings_private_addresses_invalid)
+    val invalidMessage = stringResource(R.string.common_error_invalid_cidr)
 
     SettingsModalBottomSheet(
         show = show,
@@ -63,9 +63,7 @@ internal fun PrivateAddressBottomSheet(
         onDismissRequest = onDismissRequest,
     ) {
         LazyColumn(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 24.dp),
+            modifier = Modifier.fillMaxWidth(),
         ) {
             item {
                 StringListEditor(
@@ -74,9 +72,11 @@ internal fun PrivateAddressBottomSheet(
                     description = stringResource(R.string.settings_private_addresses_summary),
                     values = sanitizedCidrs,
                     onValuesChange = { onSelectedCidrsChange(it.sanitizePrivateAddressCidrs()) },
-                    emptyText = stringResource(R.string.settings_private_addresses_empty),
                     validateInput = { if (isCidrAddress(it)) null else invalidMessage },
                 )
+            }
+            item {
+                Spacer(Modifier.sheetBottomInsetPadding().height(24.dp))
             }
         }
     }

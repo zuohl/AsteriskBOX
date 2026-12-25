@@ -3,8 +3,9 @@
 
 package features.settings.sheets
 
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -22,6 +23,7 @@ import features.settings.SettingsSearchProvider
 import ui.components.AsteriskCancelButton
 import ui.components.AsteriskSaveButton
 import ui.components.StringListEditor
+import ui.components.sheetBottomInsetPadding
 import ui.icons.AsteriskIcons as Icons
 import ui.text.formatTemplate
 import utils.toTrimmedNonEmptyDistinctList
@@ -34,7 +36,7 @@ internal fun List<String>.sanitizeTunSharedNetworkInterfaces(): List<String> {
 internal fun tunSharedNetworkInterfacesSummary(interfaces: List<String>): String {
     val values = interfaces.sanitizeTunSharedNetworkInterfaces()
     if (values.isEmpty()) {
-        return stringResource(R.string.settings_tun_shared_network_none)
+        return stringResource(R.string.settings_external_interfaces_none)
     }
     return stringResource(R.string.settings_tun_shared_network_selected)
         .formatTemplate("count" to values.size)
@@ -61,7 +63,7 @@ internal fun TunSharedNetworkBottomSheet(
         (!showEbpfOptions || (ebpfSharedDataPlane in EbpfSharedDataPlanes && ebpfSharedDnsMode in EbpfDnsModes))
     SettingsModalBottomSheet(
         show = show,
-        title = stringResource(R.string.settings_tun_shared_network),
+        title = stringResource(R.string.settings_external_interfaces),
         startAction = {
             AsteriskCancelButton(
                 onClick = onDismissRequest,
@@ -77,9 +79,7 @@ internal fun TunSharedNetworkBottomSheet(
     ) {
         SettingsSearchProvider("") {
             LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 24.dp),
+                modifier = Modifier.fillMaxWidth(),
             ) {
                 if (showEbpfOptions) {
                     item("ebpf-data-plane") {
@@ -119,12 +119,14 @@ internal fun TunSharedNetworkBottomSheet(
                         onValuesChange = { values ->
                             onInterfacesChange(values.sanitizeTunSharedNetworkInterfaces())
                         },
-                        emptyText = stringResource(R.string.settings_tun_shared_network_empty),
                         validateInput = { value ->
                             if (isSingBoxSharedNetworkInterface(value)) null else invalidMessage
                         },
                         onPendingChange = { editorPending = it },
                     )
+                }
+                item {
+                    Spacer(Modifier.sheetBottomInsetPadding().height(24.dp))
                 }
             }
         }

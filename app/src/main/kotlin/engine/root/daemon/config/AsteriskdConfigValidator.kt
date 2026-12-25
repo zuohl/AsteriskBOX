@@ -14,6 +14,8 @@ internal object AsteriskdConfigValidator {
     fun validate(config: AsteriskdConfig) = with(config) {
         require(owner == AsteriskdOwner.AsteriskBox && coreType == AsteriskdCoreType.SingBox)
         AsteriskdBoxConfigFactory.requireRunnableMode(mode)
+        require((mode == AsteriskdMode.Ebpf) == (modeOptions.commandApiPort != null))
+        modeOptions.commandApiPort?.let { require(it in 1..65535) }
         require(!(network.enableIpv6 && network.disableSystemIpv6))
         require(network.enableFakeDns == (network.fakeDnsIpv4Pool != null))
         require(network.appPolicy.uids == network.appPolicy.uids.distinct().sorted())
@@ -49,11 +51,12 @@ internal object AsteriskdConfigValidator {
             }
         }
         if (mode == AsteriskdMode.Tun || mode == AsteriskdMode.Ebpf) {
-            require(!network.enableFakeIcmp)
             require(!network.enableLocalDns && !network.enableFakeDns && network.fakeDnsIpv4Pool == null)
             require(network.ignoredInterfaces.isEmpty())
             require(network.virtualInterfaces.isEmpty())
-            if (mode == AsteriskdMode.Ebpf) require(network.hotspotInterfaces.isEmpty())
+            if (mode == AsteriskdMode.Ebpf && !network.enableFakeIcmp) {
+                require(network.hotspotInterfaces.isEmpty())
+            }
             require(network.proxyPrivateCidrs.isEmpty() && network.bypassPrivateCidrs.isEmpty())
             require(network.appPolicy == AsteriskdAppPolicy(
                 mode = AsteriskdAppPolicyMode.Global,

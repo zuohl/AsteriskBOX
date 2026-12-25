@@ -6,7 +6,6 @@ package features.selector
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.height
@@ -27,9 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
@@ -83,7 +81,6 @@ import app.LocalIsWideScreen
 import app.LocalNavigator
 import app.LocalUpdateAppState
 import app.ManagedOutboundChoice
-import app.ManagedOutboundChoiceKind
 import app.OutboundGroupState
 import app.R
 import app.SingBoxSelectorState
@@ -112,9 +109,12 @@ import ui.components.AsteriskActionButton
 import ui.components.AsteriskCancelButton
 import ui.components.AsteriskCheckbox
 import ui.components.AsteriskInfoChip
+import ui.components.AsteriskOverflowMenuButton
 import ui.components.AsteriskScaffold
 import ui.components.AsteriskSearchTopAppBar
 import ui.components.EditDeleteDropdownMenu
+import ui.components.ManagementCardContent
+import ui.components.ManagementCardGrid
 import ui.components.EditorPageScaffold
 import ui.components.WarningConfirmDialog
 import ui.components.animateDraggedCardLift
@@ -258,7 +258,7 @@ internal fun SelectorManagementPage(padding: PaddingValues) {
                     placeholder = stringResource(R.string.selector_search),
                     title = {
                         Column {
-                            Text(stringResource(R.string.selector_management))
+                            Text(stringResource(R.string.settings_selector_management))
                             AnimatedContent(
                                 targetState = count,
                                 transitionSpec = AsteriskMotion.fadeThrough(countMotion),
@@ -322,14 +322,10 @@ internal fun SelectorManagementPage(padding: PaddingValues) {
             scrollThresholdPadding = verticalReorderScrollThresholdPadding(listContentPadding),
             onMove = preview.onMove,
         )
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(300.dp),
+        ManagementCardGrid(
             state = gridState,
-            modifier = Modifier.fillMaxSize(),
             contentPadding = listContentPadding,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+        ) { multiColumn ->
             if (managedGroups.isNotEmpty()) {
                 item(
                     key = "managed-title",
@@ -341,6 +337,7 @@ internal fun SelectorManagementPage(padding: PaddingValues) {
                     item(key = "managed:${group.id}") {
                         ManagedSelectorCard(
                             group = group,
+                            multiColumn = multiColumn,
                             memberCount = selectorCardMemberCount(
                                 appState.outbounds
                                     .filter { outbound -> outbound.groupId == group.id }
@@ -374,6 +371,7 @@ internal fun SelectorManagementPage(padding: PaddingValues) {
                         CustomSelectorCard(
                             state = appState,
                             selector = selector,
+                            multiColumn = multiColumn,
                             isDragging = isDragging && reorderEnabled,
                             onEdit = { openEditor(selector) },
                             onDelete = { pendingDelete = selector },
@@ -438,12 +436,14 @@ private fun SelectorSectionTitle(title: String) {
 @Composable
 private fun ManagedSelectorCard(
     group: OutboundGroupState,
+    multiColumn: Boolean,
     memberCount: Int,
     modifier: Modifier = Modifier,
 ) {
     SelectorCard(
         modifier = modifier,
         title = group.name,
+        multiColumn = multiColumn,
         badges = listOf(
             stringResource(R.string.selector_type_selector),
         ),
@@ -462,6 +462,7 @@ private fun ManagedSelectorCard(
 private fun CustomSelectorCard(
     state: AppState,
     selector: SingBoxSelectorState,
+    multiColumn: Boolean,
     isDragging: Boolean,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
@@ -473,6 +474,7 @@ private fun CustomSelectorCard(
     SelectorCard(
         modifier = modifier,
         title = selector.remarks,
+        multiColumn = multiColumn,
         badges = listOf(
             stringResource(
                 if (isUrlTest) R.string.selector_type_urltest
@@ -490,9 +492,10 @@ private fun CustomSelectorCard(
         onClick = onEdit,
         menu = {
             Box {
-                IconButton(onClick = { menuExpanded = true }) {
-                    Icon(Icons.Rounded.MoreVert, stringResource(R.string.common_more))
-                }
+                AsteriskOverflowMenuButton(
+                    onClick = { menuExpanded = true },
+                    contentDescription = stringResource(R.string.common_more),
+                )
                 EditDeleteDropdownMenu(
                     expanded = menuExpanded,
                     onDismissRequest = { menuExpanded = false },
@@ -508,6 +511,7 @@ private fun CustomSelectorCard(
 @Composable
 private fun SelectorCard(
     title: String,
+    multiColumn: Boolean,
     badges: List<String>,
     memberCount: Int,
     status: String?,
@@ -531,58 +535,26 @@ private fun SelectorCard(
         .draggedCardLift(lift, cornerRadius = AsteriskShapeTokens.InnerContainerRadius)
     val cardColors = CardDefaults.cardColors(containerColor = containerColor)
     val content: @Composable () -> Unit = {
-        Box(Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(
-                        start = 16.dp,
-                        top = 16.dp,
-                        end = if (menu != null) 56.dp else 16.dp,
-                        bottom = 16.dp,
-                    )
-                    .animateContentSize(AsteriskMotion.contentSize()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+        ManagementCardContent(
+            title = title,
+            multiColumn = multiColumn,
+            menu = menu,
+            status = status,
+        ) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Column {
-                    Text(
-                        title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    status?.let { description ->
-                        Text(
-                            description,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                badges.forEach { badge ->
+                    AsteriskInfoChip(text = badge, emphasized = enabled)
                 }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    badges.forEach { badge ->
-                        AsteriskInfoChip(text = badge, emphasized = enabled)
-                    }
-                    AsteriskInfoChip(
-                        text = pluralStringResource(
-                            R.plurals.selector_member_count,
-                            memberCount,
-                            memberCount,
-                        ),
-                    )
-                }
-            }
-            // Preserve the touch target without letting the menu push the title down.
-            if (menu != null) {
-                Box(Modifier.align(Alignment.CenterEnd).padding(4.dp)) {
-                    menu()
-                }
+                AsteriskInfoChip(
+                    text = pluralStringResource(
+                        R.plurals.selector_member_count,
+                        memberCount,
+                        memberCount,
+                    ),
+                )
             }
         }
     }
@@ -652,7 +624,7 @@ private fun SelectorEmptyState(hasQuery: Boolean) {
             )
             Text(
                 stringResource(
-                    if (hasQuery) R.string.selector_search_empty else R.string.selector_empty,
+                    if (hasQuery) R.string.common_no_matches else R.string.selector_empty,
                 ),
                 style = MaterialTheme.typography.titleMedium,
             )
@@ -669,24 +641,6 @@ private fun SelectorEmptyState(hasQuery: Boolean) {
             )
         }
     }
-}
-
-private data class SelectorTargetUi(
-    val tag: String,
-    val label: String,
-    val groupName: String? = null,
-    val kind: SelectorTargetKind,
-)
-
-private enum class SelectorTargetKind {
-    Group,
-    Selector,
-    UrlTest,
-    Outbound,
-    Endpoint,
-    Direct,
-    GlobalSelector,
-    Unavailable,
 }
 
 @Composable
@@ -762,24 +716,27 @@ internal fun SelectorEditorScaffold(
         )
     }
     val targets = remember(targetChoices, selector?.outbounds) {
-        val available = buildSelectorTargets(targetChoices)
-        available + selector?.outbounds
+        val available = targetChoices.mapTo(mutableSetOf(), SelectorTarget::reference)
+        targetChoices + selector?.outbounds
             .orEmpty()
-            .filterNot { member -> available.any { target -> target.tag == member } }
+            .filterNot(available::contains)
+            .distinct()
             .map { member ->
-                SelectorTargetUi(
+                SelectorTarget(
                     tag = member,
                     label = "",
                     kind = SelectorTargetKind.Unavailable,
                 )
             }
     }
-    val targetsByTag = remember(targets) { targets.associateBy(SelectorTargetUi::tag) }
+    val targetsByTag = remember(targetChoices) {
+        targetChoices.filterNot { it.kind == SelectorTargetKind.Group }.associateBy(SelectorTarget::tag)
+    }
     val searchResult = remember(targets, query, regexEnabled, nodesOnly) {
         filterSelectorTargets(
             targets = targets.filter { !nodesOnly || it.kind == SelectorTargetKind.Outbound }.map { target ->
                 SelectorTargetSearchCandidate(
-                    tag = target.tag,
+                    tag = target.reference,
                     label = target.label,
                     groupName = target.groupName,
                 )
@@ -791,7 +748,7 @@ internal fun SelectorEditorScaffold(
     val visibleTargetTags = searchResult.matchedTags
     val visibleTargets = remember(targets, visibleTargetTags) {
         val visibleTargetTagSet = visibleTargetTags.toSet()
-        targets.filter { target -> target.tag in visibleTargetTagSet }
+        targets.filter { target -> target.reference in visibleTargetTagSet }
     }
     val regexMemberTags = remember(state, selector, nodeNameRegex, nodeNameRegexInvalid, matchOutboundGroupIds) {
         if (nodeNameRegexInvalid) {
@@ -983,10 +940,10 @@ internal fun SelectorEditorScaffold(
                 OutlinedTextField(
                     value = remarks,
                     onValueChange = { remarks = it },
-                    label = { Text(stringResource(R.string.selector_editor_remarks)) },
+                    label = { Text(stringResource(R.string.common_remarks)) },
                     isError = normalizedRemarks.isEmpty(),
                     supportingText = if (normalizedRemarks.isEmpty()) {
-                        { Text(stringResource(R.string.selector_editor_remarks_required)) }
+                        { Text(stringResource(R.string.common_error_required)) }
                     } else {
                         null
                     },
@@ -1125,7 +1082,7 @@ internal fun SelectorEditorScaffold(
                                     {
                                         Text(
                                             stringResource(
-                                                R.string.selector_editor_urltest_url_invalid,
+                                                R.string.common_error_invalid_url,
                                             ),
                                         )
                                     }
@@ -1215,7 +1172,7 @@ internal fun SelectorEditorScaffold(
                     items = defaultOptionTags.map { member ->
                         member?.let { tag ->
                             targetsByTag[tag]?.displayLabel()
-                        } ?: stringResource(R.string.selector_target_unavailable)
+                        } ?: stringResource(R.string.common_unavailable)
                     },
                     selectedIndex = if (effectiveMembers.isEmpty()) {
                         0
@@ -1262,9 +1219,9 @@ internal fun SelectorEditorScaffold(
                         Text(
                             when {
                                 nodeNameRegex.isEmpty() ->
-                                    stringResource(R.string.selector_editor_node_name_regex_required)
+                                    stringResource(R.string.common_error_required)
                                 nodeNameRegexInvalid ->
-                                    stringResource(R.string.selector_editor_regex_invalid)
+                                    stringResource(R.string.common_error_invalid_regex)
                                 else -> pluralStringResource(
                                     R.plurals.selector_editor_node_name_matches,
                                     regexMemberTags.size,
@@ -1283,7 +1240,7 @@ internal fun SelectorEditorScaffold(
         val manualMemberSearch: @Composable (Boolean) -> Unit = { split ->
             Row(
                 modifier = Modifier.fillMaxWidth().padding(top = if (split) 0.dp else 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.Top,
             ) {
                 OutlinedTextField(
@@ -1337,7 +1294,7 @@ internal fun SelectorEditorScaffold(
                     isError = searchInvalid,
                     supportingText = if (searchInvalid) {
                         {
-                            Text(stringResource(R.string.selector_editor_regex_invalid))
+                            Text(stringResource(R.string.common_error_invalid_regex))
                         }
                     } else {
                         null
@@ -1347,7 +1304,7 @@ internal fun SelectorEditorScaffold(
                     modifier = Modifier.weight(1f),
                 )
                 Box(
-                    modifier = Modifier.width(48.dp).height(56.dp),
+                    modifier = Modifier.offset(x = 4.dp).width(48.dp).height(56.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     TriStateCheckbox(
@@ -1426,18 +1383,19 @@ internal fun SelectorEditorScaffold(
                         )
                     }
                 }
-                items(visibleTargets, key = SelectorTargetUi::tag) { target ->
+                items(visibleTargets, key = SelectorTarget::reference) { target ->
+                    val locked = target.reference in lockedOutboundTags
                     SelectorTargetRow(
                         target = target,
-                        selected = target.tag in memberReferences || target.tag in effectiveMembers,
-                        enabled = target.tag !in lockedOutboundTags,
-                        lockedByGroup = target.tag in lockedOutboundTags,
+                        selected = target.reference in memberReferences || locked,
+                        enabled = !locked,
+                        lockedByGroup = locked,
                         modifier = Modifier.animateItem(
                             fadeInSpec = memberFadeIn,
                             fadeOutSpec = memberFadeOut,
                             placementSpec = memberPlacement,
                         ),
-                        onClick = { toggleMember(target.tag) },
+                        onClick = { toggleMember(target.reference) },
                     )
                 }
             }
@@ -1585,7 +1543,7 @@ private fun SelectorMatchGroupPicker(
 
 @Composable
 private fun SelectorMatchedMemberRow(
-    target: SelectorTargetUi,
+    target: SelectorTarget,
     modifier: Modifier = Modifier,
 ) {
     Card(
@@ -1614,7 +1572,7 @@ private fun SelectorMatchedMemberRow(
 
 @Composable
 private fun SelectorTargetRow(
-    target: SelectorTargetUi,
+    target: SelectorTarget,
     selected: Boolean,
     enabled: Boolean,
     lockedByGroup: Boolean,
@@ -1652,7 +1610,7 @@ private fun SelectorTargetRow(
             Icon(
                 when (target.kind) {
                     SelectorTargetKind.Group -> Icons.Rounded.Folder
-                    SelectorTargetKind.Selector -> Icons.Rounded.Tune
+                    SelectorTargetKind.GroupSelector, SelectorTargetKind.Selector -> Icons.Rounded.Tune
                     SelectorTargetKind.UrlTest -> Icons.Rounded.Speed
                     SelectorTargetKind.Outbound -> Icons.Rounded.Router
                     SelectorTargetKind.Endpoint -> Icons.Rounded.VpnLock
@@ -1673,22 +1631,24 @@ private fun SelectorTargetRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    stringResource(
-                        when (target.kind) {
-                            SelectorTargetKind.Group -> R.string.selector_target_group
-                            SelectorTargetKind.Selector -> R.string.selector_type_selector
-                            SelectorTargetKind.UrlTest -> R.string.selector_type_urltest
-                            SelectorTargetKind.Outbound -> R.string.selector_target_outbound
-                            SelectorTargetKind.Endpoint -> R.string.selector_target_endpoint
-                            SelectorTargetKind.Direct -> R.string.selector_target_direct
-                            SelectorTargetKind.GlobalSelector -> R.string.selector_type_selector
-                            SelectorTargetKind.Unavailable -> R.string.selector_target_unavailable
-                        },
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                val typeLabel = when (target.kind) {
+                    SelectorTargetKind.Group -> R.string.selector_target_group
+                    SelectorTargetKind.GroupSelector -> R.string.selector_target_group_selector
+                    SelectorTargetKind.Selector -> R.string.selector_type_selector
+                    SelectorTargetKind.UrlTest -> R.string.selector_type_urltest
+                    SelectorTargetKind.Outbound -> R.string.selector_target_outbound
+                    SelectorTargetKind.Endpoint -> R.string.selector_target_endpoint
+                    SelectorTargetKind.Direct -> R.string.selector_target_direct
+                    SelectorTargetKind.GlobalSelector -> R.string.selector_type_selector
+                    SelectorTargetKind.Unavailable -> null
+                }
+                if (typeLabel != null) {
+                    Text(
+                        stringResource(typeLabel),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             Checkbox(
                 checked = selected,
@@ -1699,30 +1659,11 @@ private fun SelectorTargetRow(
     }
 }
 
-private fun buildSelectorTargets(
-    choices: List<ManagedOutboundChoice>,
-): List<SelectorTargetUi> = choices.map { choice ->
-    SelectorTargetUi(
-        tag = choice.tag,
-        label = choice.label,
-        groupName = choice.groupName,
-        kind = when (choice.kind) {
-            ManagedOutboundChoiceKind.Group -> SelectorTargetKind.Group
-            ManagedOutboundChoiceKind.Selector -> SelectorTargetKind.Selector
-            ManagedOutboundChoiceKind.UrlTest -> SelectorTargetKind.UrlTest
-            ManagedOutboundChoiceKind.Outbound -> SelectorTargetKind.Outbound
-            ManagedOutboundChoiceKind.Endpoint -> SelectorTargetKind.Endpoint
-            ManagedOutboundChoiceKind.Direct -> SelectorTargetKind.Direct
-            ManagedOutboundChoiceKind.GlobalSelector -> SelectorTargetKind.GlobalSelector
-        },
-    )
-}
-
 @Composable
-private fun SelectorTargetUi.displayLabel(): String = when (kind) {
+private fun SelectorTarget.displayLabel(): String = when (kind) {
     SelectorTargetKind.Direct -> stringResource(R.string.routing_direct)
     SelectorTargetKind.GlobalSelector -> stringResource(R.string.routing_global)
-    SelectorTargetKind.Unavailable -> stringResource(R.string.selector_target_unavailable)
+    SelectorTargetKind.Unavailable -> stringResource(R.string.common_unavailable)
     else -> groupName?.let { group ->
         stringResource(R.string.outbound_choice_with_group, label, group)
     } ?: label

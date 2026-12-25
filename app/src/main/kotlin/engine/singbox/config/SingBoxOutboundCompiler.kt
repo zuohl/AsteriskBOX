@@ -67,14 +67,14 @@ private fun compileOutbounds(appState: AppState, endpointTags: List<String>): Li
                     )
                 }
         }
-        .distinctBy { (_, outbound) ->
+        .distinctBy { [_, outbound] ->
             (outbound["tag"] as? JsonPrimitive)?.contentOrNull
         }
         .toList()
-    val managedOutboundsByTag = managedOutbounds.associate { (_, outbound) ->
+    val managedOutboundsByTag = managedOutbounds.associate { [_, outbound] ->
         outbound.stringOrEmpty("tag") to outbound
     }
-    val outbounds = managedOutbounds.mapTo(mutableListOf()) { (_, outbound) -> outbound }
+    val outbounds = managedOutbounds.mapTo(mutableListOf()) { [_, outbound] -> outbound }
     val outboundCandidates = outbounds.mapNotNull { outbound ->
         val tag = (outbound["tag"] as? JsonPrimitive)
             ?.contentOrNull
@@ -83,31 +83,30 @@ private fun compileOutbounds(appState: AppState, endpointTags: List<String>): Li
         val type = (outbound["type"] as? JsonPrimitive)?.contentOrNull.orEmpty()
         tag to type
     }
-    val outboundCandidateTags = outboundCandidates.map { (tag, _) -> tag }
+    val outboundCandidateTags = outboundCandidates.map { [tag, _] -> tag }
     val candidateTags = (outboundCandidateTags + endpointTags).distinct()
     val candidateSelectorTags = outboundCandidates
-        .filter { (_, type) -> type == SingBoxSelectorTypeSelector }
-        .map { (tag, _) -> tag }
+        .filter { [_, type] -> type == SingBoxSelectorTypeSelector }
+        .map { [tag, _] -> tag }
     val candidateUrlTestTags = outboundCandidates
-        .filter { (_, type) -> type == SingBoxSelectorTypeUrlTest }
-        .map { (tag, _) -> tag }
+        .filter { [_, type] -> type == SingBoxSelectorTypeUrlTest }
+        .map { [tag, _] -> tag }
     val groupedCandidateTags = (candidateSelectorTags + candidateUrlTestTags).toSet()
     val ordinaryCandidateTags = candidateTags.filterNot(groupedCandidateTags::contains)
     outbounds += buildJsonObject {
         put("type", "direct")
         put("tag", APP_DIRECT_OUTBOUND)
     }
-    val managedGroupTags = mutableListOf<String>()
+    val membersByGroup = managedOutbounds.groupBy(
+        keySelector = { [groupId, _] -> groupId },
+        valueTransform = { [_, outbound] -> outbound.stringOrEmpty("tag") },
+    )
+    val managedGroupMembers = mutableMapOf<String, List<String>>()
     val landingTags = mutableMapOf<String, String>()
     val managedOutboundIds = appState.outbounds.associate { outbound -> outbound.tag to outbound.id }
     val landingTargets by lazy { appState.groupLandingTargets(managedOutboundsByTag) }
     enabledGroups.forEach { group ->
-        val members = managedOutbounds
-            .filter { (groupId, _) -> groupId == group.id }
-            .mapNotNull { (_, outbound) ->
-                (outbound["tag"] as? JsonPrimitive)?.contentOrNull
-                    ?.takeIf(String::isNotBlank)
-            }
+        val members = membersByGroup[group.id].orEmpty()
         if (members.isNotEmpty()) {
             val groupTag = managedOutboundGroupSelectorTag(group.id, group.name)
             val landingTag = group.landing.trim()
@@ -132,9 +131,10 @@ private fun compileOutbounds(appState: AppState, endpointTags: List<String>): Li
                 ),
                 interruptExistConnections = true,
             )
-            managedGroupTags += groupTag
+            managedGroupMembers[groupTag] = members
         }
     }
+    val managedGroupTags = managedGroupMembers.keys.toList()
     val managedSelectors = appState.selectors
         .distinctBy { selector -> selector.id }
         .filter { selector ->
@@ -157,9 +157,10 @@ private fun compileOutbounds(appState: AppState, endpointTags: List<String>): Li
             .any { selector ->
                 val availableMembers = baseAvailableCustomMembers +
                     emittableManagedSelectorTags
-                val canEmit = appState.expandSelectorMemberReferences(
+                val canEmit = expandSelectorMemberReferences(
                     references = selector.outbounds,
                     availableMemberTags = availableMembers,
+                    groups = managedGroupMembers,
                     landingTags = landingTags,
                 ).any { member -> member != selector.tag }
                 if (canEmit) emittableManagedSelectorTags += selector.tag
@@ -200,9 +201,10 @@ private fun compileOutbounds(appState: AppState, endpointTags: List<String>): Li
         .asSequence()
         .filter { selector -> selector.tag in emittableManagedSelectorTags }
         .forEach { selector ->
-            val members = appState.expandSelectorMemberReferences(
+            val members = expandSelectorMemberReferences(
                 references = selector.outbounds,
                 availableMemberTags = availableCustomMembers,
+                groups = managedGroupMembers,
                 landingTags = landingTags,
             ).filter { member -> member != selector.tag }
             if (members.isNotEmpty()) {

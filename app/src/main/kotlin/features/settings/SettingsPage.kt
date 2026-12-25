@@ -55,7 +55,6 @@ import app.navigation.Route
 import app.withPrunedManagedInboundReferences
 import data.backup.AppBackupRestorePreview
 import engine.proxy.ProxyServiceResult
-import engine.proxy.withResolvedDynamicLocalProxyPort
 import features.resources.runtime.singBoxRuleSetFiles
 import features.settings.sheets.externalInterfacesSummary
 import features.settings.sheets.ignoredInterfacesSummary
@@ -65,7 +64,6 @@ import features.settings.sheets.tunBypassRuleSetSummary
 import features.settings.sheets.tunSettingsSummary
 import features.settings.sheets.tunSharedNetworkInterfacesSummary
 import features.settings.usecase.RootBootScriptResult
-import features.settings.usecase.RootEbpfProbeResult
 import features.settings.usecase.SwitchRunModeResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -148,7 +146,6 @@ private fun SettingsContent(
     val services = LocalAppServices.current
     val switchRunModeUseCase = services.switchRunModeUseCase
     val rootBootScriptUseCase = services.rootBootScriptUseCase
-    val rootEbpfProbeUseCase = services.rootEbpfProbeUseCase
     val appBackupUseCase = services.appBackupUseCase
     val proxyServiceUseCase = services.proxyServiceUseCase
     val tipNotifier = services.tipNotifier
@@ -316,9 +313,8 @@ private fun SettingsContent(
     val ebpfLocalDataPlane = appState.ebpfLocalDataPlane
     val ebpfLocalDnsMode = appState.ebpfLocalDnsMode
     val sheetState = rememberSettingsSheetState(updateAppState)
-    val nestedSearchEntries = settingsNestedSearchEntries(
-        showEbpfOptions = appState.runMode == RunModeEbpf,
-        useTunSharedNetwork = (appState.runMode == RunModeEbpf || appState.runMode == RunModeTun),
+    val nestedSearchEntries = if (searchQuery.isBlank()) emptyList() else settingsNestedSearchEntries(
+        runMode = appState.runMode,
         onOpenDns = {
             navigator.push(Route.DnsManagement(openSettings = true))
         },
@@ -332,24 +328,12 @@ private fun SettingsContent(
                 sheetState.openExternalInterfaces(appState)
             }
         },
-        onOpenServiceControl = { sheetState.openServiceControl(appState) },
-        onOpenIgnoredInterfaces = { sheetState.openIgnoredInterfaces(appState) },
-        onOpenPrivateAddresses = { sheetState.openPrivateAddresses(appState) },
     )
-    val topLevelSearchItems = settingsTopLevelSearchItems(
-        showEbpfOptions = appState.runMode == RunModeEbpf,
-        ebpfLocalDataPlane = ebpfLocalDataPlane,
-        ebpfLocalDnsMode = ebpfLocalDnsMode,
+    val topLevelSearchItems = if (searchQuery.isBlank()) emptyList() else settingsTopLevelSearchItems(
+        runMode = appState.runMode,
+        enableIpv6 = appState.enableIpv6,
+        enableRootEbpfRules = appState.enableRootEbpfRules,
         enableLocalDns = appState.enableLocalDns,
-        useTunSharedNetwork = (appState.runMode == RunModeEbpf || appState.runMode == RunModeTun),
-        colorModeOptions = colorModeOptions,
-        keyColorOptions = keyColorOptions,
-        chartStyleOptions = chartStyleOptions,
-        languageOptions = languageOptions,
-        languageMode = appState.languageMode,
-        coreLogLevel = appState.coreLogLevel,
-        runModeOptions = runModeOptions,
-        selectedRunModeIndex = selectedRunModeIndex,
         snifferSummary = snifferSummary,
         localProxySummary = localProxySettingsSummary,
         tunSummary = tunSettingsSummary,
@@ -361,7 +345,7 @@ private fun SettingsContent(
     val searchMatchCount = if (searchQuery.isBlank()) {
         0
     } else {
-        filterSettingsItems(topLevelSearchItems, searchQuery).size +
+        topLevelSearchItems.count { matchesSettingsQuery(it.title, it.summary, searchQuery) } +
             filterSettingsSearchEntries(nestedSearchEntries, searchQuery).size
     }
     val searchFocusState = reduceSettingsSearchFocusState(searchQuery, searchMatchCount)
@@ -493,6 +477,7 @@ private fun SettingsContent(
                     enableRootEbpfPrivateAddressBypass = appState.enableRootEbpfPrivateAddressBypass,
                     tunBypassRuleSetsSummary = tunBypassRuleSetsSummary,
                     enableIpv6 = appState.enableIpv6,
+                    enableRootDeepSleep = appState.enableRootDeepSleep,
                     enableRootFakeIcmp = appState.enableRootFakeIcmp,
                     enableRootIpv6Disabler = appState.enableRootIpv6Disabler,
                     externalInterfacesSummary = externalInterfacesSummary,
@@ -548,19 +533,11 @@ private fun SettingsContent(
                         if (!rootBootScriptSwitchInProgress) {
                             rootBootScriptSwitchInProgress = true
                             val stateSnapshot = appState
-                            val bootScriptState = if (enabled) {
-                                stateSnapshot.withResolvedDynamicLocalProxyPort()
-                            } else {
-                                stateSnapshot
-                            }
                             val bootScriptJob = services.appScope.launch {
-                                when (val result = rootBootScriptUseCase.setEnabled(bootScriptState, enabled)) {
+                                when (val result = rootBootScriptUseCase.setEnabled(stateSnapshot, enabled)) {
                                     RootBootScriptResult.Success -> {
                                         updateAppState { state ->
-                                            state.copy(
-                                                enableRootBootScript = enabled,
-                                                localProxyPort = bootScriptState.localProxyPort,
-                                            )
+                                            state.copy(enableRootBootScript = enabled)
                                         }
                                     }
 
@@ -589,21 +566,17 @@ private fun SettingsContent(
                         }
                         if (!rootEbpfSwitchInProgress) {
                             rootEbpfSwitchInProgress = true
-                            val stateSnapshot = appState
-                            val probeJob = services.appScope.launch {
-                                when (rootEbpfProbeUseCase.probe(stateSnapshot)) {
-                                    is RootEbpfProbeResult.Success -> {
-                                        updateAppState { state -> state.copy(enableRootEbpfRules = true) }
-                                    }
-
-                                    RootEbpfProbeResult.RootUnavailable -> {
-                                        tipNotifier.show(rootRequiredMessage)
-                                    }
+                            val permissionJob = services.appScope.launch {
+                                // asteriskd verifies matcher support at startup.
+                                if (services.hasRootAccess()) {
+                                    updateAppState { state -> state.copy(enableRootEbpfRules = true) }
+                                } else {
+                                    tipNotifier.show(rootRequiredMessage)
                                 }
                             }
                             scope.launch {
                                 try {
-                                    probeJob.join()
+                                    permissionJob.join()
                                 } finally {
                                     rootEbpfSwitchInProgress = false
                                 }
@@ -618,6 +591,9 @@ private fun SettingsContent(
                     },
                     onOpenTunBypassRuleSets = {
                         sheetState.openTunBypassRuleSets(appState)
+                    },
+                    onEnableRootDeepSleepChange = { enabled ->
+                        updateAppState { state -> state.copy(enableRootDeepSleep = enabled) }
                     },
                     onEnableRootFakeIcmpChange = { enabled ->
                         updateAppState { state -> state.copy(enableRootFakeIcmp = enabled) }
@@ -651,9 +627,6 @@ private fun SettingsContent(
                 SettingsAppSection(
                     languageOptions = languageOptions,
                     languageMode = appState.languageMode,
-                    colorModeOptions = colorModeOptions,
-                    keyColorOptions = keyColorOptions,
-                    chartStyleOptions = chartStyleOptions,
                     onLanguageModeChange = { index -> updateAppState { state -> state.copy(languageMode = index) } },
                     onOpenPersonalization = { sheetState.showPersonalizationSettings = true },
                 )
@@ -820,7 +793,7 @@ private fun SettingsSearchStatus(
             state.matchCount,
             state.matchCount,
         )
-        SettingsSearchFocusStatus.NoResults -> stringResource(R.string.settings_search_no_results)
+        SettingsSearchFocusStatus.NoResults -> stringResource(R.string.common_no_matches)
     }
     AsteriskContentHeader(
         status = summary,

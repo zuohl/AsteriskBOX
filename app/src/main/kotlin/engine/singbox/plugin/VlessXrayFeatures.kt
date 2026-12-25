@@ -56,7 +56,7 @@ private fun JsonObject?.hasIndependentXrayDownload(): Boolean =
 private fun JsonObject?.hasXrayOption(
     name: String,
     matches: (JsonElement) -> Boolean = { !it.isEmptyValue() },
-): Boolean = this?.entries?.any { (key, value) -> key.equals(name, ignoreCase = true) && matches(value) } == true
+): Boolean = this?.entries?.any { [key, value] -> key.equals(name, ignoreCase = true) && matches(value) } == true
 
 internal fun JsonObject.usesXdriveTransport(tag: String): Boolean {
     val override = jsonObjectField("xray_stream_settings", tag)
@@ -204,7 +204,13 @@ private val VlessPluginUnsupportedTlsFields = listOf(
 /** Options the plugin cannot honour fail the compile instead of failing in the plugin. */
 internal fun JsonObject.requireSupportedByVlessPlugin(tag: String) {
     require(!((this["multiplex"] as? JsonObject)?.isTrue("enabled") ?: false)) {
-        "VLESS plugin outbound $tag does not support multiplex; UDP always uses XUDP"
+        "VLESS plugin outbound $tag does not support sing-box multiplex"
+    }
+    if (usesXdriveTransport(tag)) {
+        val encryption = stringOrEmpty("encryption").trim()
+        require(encryption.isNotEmpty() && !encryption.equals("none", ignoreCase = true)) {
+            "XDRIVE outbound $tag requires VLESS Encryption"
+        }
     }
     val tls = (this["tls"] as? JsonObject)?.takeIf { it.isTrue("enabled") }
     require((tls?.get("reality") as? JsonObject)?.isTrue("enabled") != true ||
@@ -247,7 +253,7 @@ internal fun buildVlessConfig(
         put("server", outbound.stringOrEmpty("server"))
         put("server_port", outbound.intOrNull("server_port") ?: 0)
         put("uuid", uuid)
-        copyString(outbound, "flow")
+        if (!outbound.usesXdriveTransport(tag)) copyString(outbound, "flow")
         copyString(outbound, "encryption")
         copyString(outbound, "packet_encoding")
         (outbound["tls"] as? JsonObject)?.takeIf { it.isTrue("enabled") }?.let { tls ->

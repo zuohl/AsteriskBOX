@@ -28,7 +28,6 @@ import features.resources.runtime.singBoxResourceFilesDir
 import features.resources.runtime.singBoxResourceFilePaths
 import features.resources.runtime.skipsBundledCoreConfigCheck
 import io.nekohasekai.libbox.StatusMessage
-import io.nekohasekai.libbox.version
 import java.io.File
 import java.net.URI
 import java.util.concurrent.atomic.AtomicLong
@@ -53,6 +52,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonArray
@@ -84,18 +84,13 @@ internal class SingBoxRuntimeRepository(
     private var runtimeObservation = RuntimeObservation.Foreground
     private var connectJob: Job? = null
     private var generation = 0L
-    @Volatile
-    private var latestConnections = SingBoxConnectionsState()
+    private val latestConnections = MutableStateFlow<SingBoxConnectionsState?>(null)
     @Volatile
     private var desiredMode = "rule"
     private val modeMutex = Mutex()
     private val proxySelectionMutex = Mutex()
 
     val state: StateFlow<SingBoxRuntimeState> = mutableState.asStateFlow()
-
-    init {
-        refreshDeviceState()
-    }
 
     internal fun trafficHistorySnapshot(limit: Int): List<SingBoxTrafficSample> =
         synchronized(trafficHistoryLock) { trafficHistory.snapshot(limit) }
@@ -137,18 +132,18 @@ internal class SingBoxRuntimeRepository(
             connectJob = null
             sessionTarget = null
             sessionObservation = null
+            latestConnections.value = null
             session.also { session = null }
         }
         if (previous != null) {
             appScope.launch(Dispatchers.IO) { previous.disconnect() }
         }
-        latestConnections = SingBoxConnectionsState()
         if (resetSnapshots) {
             synchronized(trafficHistoryLock) { trafficHistory.clear() }
         }
         mutableState.update { current ->
             if (resetSnapshots) {
-                SingBoxRuntimeState(device = current.device)
+                SingBoxRuntimeState()
             } else {
                 current.copy(
                     running = false,
@@ -179,8 +174,13 @@ internal class SingBoxRuntimeRepository(
         SingBoxCommandClient.readProxyGroups(appState.commandTarget())
 
     suspend fun getConnections(appState: AppState): Result<SingBoxConnectionsState> = runCatching {
-        requireActiveSession(appState)
-        latestConnections
+        withTimeoutOrNull(SessionWaitMillis.milliseconds) {
+            val active = requireActiveSession(appState)
+            // Only the first event can distinguish a real empty list from a pending subscription.
+            val snapshot = latestConnections.first { it != null || session !== active }
+            check(session === active) { "sing-box session changed while awaiting connections" }
+            checkNotNull(snapshot)
+        } ?: error("Timed out waiting for sing-box connections")
     }
 
     suspend fun getConnectionCounts(appState: AppState): Result<ConnectionCounts> =
@@ -248,12 +248,15 @@ internal class SingBoxRuntimeRepository(
         groupName: String,
         proxyName: String,
     ): Result<Unit> = runCatching {
-        val active = requireActiveSession(appState)
+        ensureSessionStarted(appState)
         val runGeneration = synchronized(sessionLock) {
             mutableState.update { it.copy(proxySelectionRevision = it.proxySelectionRevision + 1L) }
             generation
         }
+        // Queue taps before waiting for a reconnect so a later tap cannot overtake the first.
         proxySelectionMutex.withLock {
+            check(isGenerationCurrent(runGeneration)) { "sing-box API session changed before selection" }
+            val active = awaitActiveSession()
             withContext(Dispatchers.IO) {
                 synchronized(sessionLock) {
                     check(generation == runGeneration && session === active) { "sing-box API session changed before selection" }
@@ -319,9 +322,16 @@ internal class SingBoxRuntimeRepository(
 
     suspend fun refreshMemoryNow(appState: AppState): Long? {
         return runCatching {
-            requireActiveSession(appState)
-            state.value.memory.inUseBytes.takeIf { it > 0L }
-        }.getOrNull()
+            withTimeout(SessionWaitMillis.milliseconds) {
+                val active = requireActiveSession(appState)
+                // The first onStatus callback can arrive after the command client connects.
+                val snapshot = state.first { session !== active || it.memory.inUseBytes > 0L }
+                snapshot.memory.inUseBytes.takeIf { session === active && it > 0L }
+            }
+        }.getOrElse {
+            currentCoroutineContext().ensureActive()
+            null
+        }
     }
 
     private fun replaceSession(
@@ -343,9 +353,7 @@ internal class SingBoxRuntimeRepository(
             session = null
             sessionTarget = target
             sessionObservation = observation
-            if (!sameTarget || observation == RuntimeObservation.Overlay) {
-                latestConnections = SingBoxConnectionsState()
-            }
+            latestConnections.value = null
             next = SingBoxCommandClient(
                 target,
                 commandListener(nextGeneration, target, appState),
@@ -355,6 +363,7 @@ internal class SingBoxRuntimeRepository(
                     running = false,
                     serviceStartedAtMillis = if (sameTarget) current.serviceStartedAtMillis else 0L,
                     control = target.control,
+                    memory = if (sameTarget) current.memory else SingBoxMemoryState(),
                     traffic = current.traffic.copy(connected = false),
                     proxiesRefreshing = observation == RuntimeObservation.Foreground,
                     delayTestingTarget = null,
@@ -437,7 +446,6 @@ internal class SingBoxRuntimeRepository(
                 updateIfCurrent(listenerGeneration) { current ->
                     current.copy(
                         running = true,
-                        version = SingBoxVersionState(version()),
                         // Keep refreshing until this session supplies its proxy snapshot.
                         lastError = "",
                     )
@@ -506,7 +514,7 @@ internal class SingBoxRuntimeRepository(
             override fun onConnections(connections: SingBoxConnectionsState) {
                 synchronized(sessionLock) {
                     if (generation == listenerGeneration) {
-                        latestConnections = connections
+                        latestConnections.value = connections
                     }
                 }
             }
@@ -545,13 +553,21 @@ internal class SingBoxRuntimeRepository(
         }
     }
 
-    private suspend fun requireActiveSession(appState: AppState): SingBoxCommandClient {
+    private fun ensureSessionStarted(appState: AppState) {
         require(appState.proxyRunning) { "Proxy service is not running" }
         start(appState)
+    }
+
+    private suspend fun requireActiveSession(appState: AppState): SingBoxCommandClient {
+        ensureSessionStarted(appState)
+        return awaitActiveSession()
+    }
+
+    private suspend fun awaitActiveSession(): SingBoxCommandClient {
         session?.let { return it }
-        withTimeout(SessionWaitMillis.milliseconds) {
+        withTimeoutOrNull(SessionWaitMillis.milliseconds) {
             state.first { runtime -> session != null || runtime.lastError.isNotBlank() }
-        }
+        } ?: error("Timed out waiting for sing-box API")
         state.value.lastError.takeIf(String::isNotBlank)?.let(::error)
         return session ?: error("sing-box API is not connected")
     }
@@ -765,7 +781,7 @@ internal class SingBoxRuntimeRepository(
             if (generation != runGeneration) return
             val delays = mutableMapOf<String, Int>()
             val failures = mutableSetOf<String>()
-            for ((name, measurement) in completed) {
+            for ([name, measurement] in completed) {
                 val published = publishedDelaySequences[name] ?: Long.MIN_VALUE
                 if (measurement.sequence < published) continue
                 publishedDelaySequences[name] = measurement.sequence
@@ -781,10 +797,6 @@ internal class SingBoxRuntimeRepository(
     private fun AppState.commandTarget(): SingBoxCommandTarget {
         val local = runMode == RunModeVpnService
         return SingBoxCommandTarget(local = local, control = singBoxControlConfig())
-    }
-
-    private fun refreshDeviceState() {
-        mutableState.update { current -> current.copy(device = collectSingBoxDeviceState()) }
     }
 
     private fun isCurrent(generation: Long, target: SingBoxCommandTarget): Boolean =
@@ -862,7 +874,7 @@ internal fun SingBoxRuntimeState.withProxySnapshot(
 ): SingBoxRuntimeState = copy(
     running = true,
     proxies = proxies,
-    delayFailureBaselines = delayFailureBaselines.filter { (name, baseline) ->
+    delayFailureBaselines = delayFailureBaselines.filter { [name, baseline] ->
         val node = proxies.nodeByName[name]
         node?.delay == null || node.delay < 0 || (node.delayUpdatedAtEpochSeconds ?: Long.MIN_VALUE) <= baseline
     },

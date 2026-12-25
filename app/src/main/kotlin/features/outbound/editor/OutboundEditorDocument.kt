@@ -5,7 +5,9 @@ package features.outbound.editor
 
 import engine.singbox.config.SingBoxDeprecatedConfigValidator
 import engine.singbox.config.SingBoxJson
+import engine.singbox.isNonNegativeSingBoxDuration
 import engine.singbox.plugin.normalizedVlessTransport
+import engine.singbox.plugin.usesXdriveTransport
 import features.outbound.model.HYSTERIA2_DISABLE_CHROME_PARROT
 import features.outbound.model.ImportedSingBoxOutbound
 import features.outbound.model.encodeHysteriaPortRange
@@ -64,12 +66,15 @@ internal data class OutboundEditorDocument(
 
     fun entries(path: String): List<Pair<String, String>> =
         (element(path) as? JsonObject)
-            ?.map { (key, value) ->
+            ?.map { [key, value] ->
                 key to ((value as? JsonPrimitive)?.contentOrNull ?: value.toString())
             }
             .orEmpty()
 
     private val usesRealm: Boolean get() = type == "hysteria2" && value["realm"] is JsonObject
+
+    // A stream override can select XDRIVE even when the transport field is empty.
+    val usesXdrive = type == "vless" && runCatching { value.usesXdriveTransport(text("tag")) }.getOrDefault(false)
 
     private val usesQuic: Boolean
         get() = when (type) {
@@ -79,6 +84,12 @@ internal data class OutboundEditorDocument(
         }
 
     fun isVisible(field: OutboundFieldSpec): Boolean {
+        if (usesXdrive) {
+            if (field.path == "flow") return false
+            // Keep incompatible switches visible until the user turns them off.
+            if (field.path == "tls.reality.enabled" && !boolean(field.path)) return false
+            if (field.path == "multiplex.enabled" && !boolean(field.path)) return false
+        }
         if ((field.path == "tls.fragment" || field.path == "tls.fragment_fallback_delay") && usesQuic) {
             return false
         }
@@ -104,7 +115,7 @@ internal data class OutboundEditorDocument(
     private val hasHttpPath: Boolean get() = text("path").isNotEmpty()
 
     private val hasHttpHostHeader: Boolean
-        get() = (value["headers"] as? JsonObject)?.any { (name, entry) ->
+        get() = (value["headers"] as? JsonObject)?.any { [name, entry] ->
             val first = if (entry is JsonArray) entry.firstOrNull() else entry
             name.equals("Host", ignoreCase = true) && !(first as? JsonPrimitive)?.contentOrNull.isNullOrEmpty()
         } == true
@@ -172,6 +183,7 @@ internal data class OutboundEditorDocument(
                     .map(::JsonPrimitive)
                     .toList(),
             )
+            path == "connection_rotation_interval" -> JsonPrimitive(normalized)
             else -> JsonPrimitive(text)
         }
         if (path == "tls.fragment") {
@@ -204,9 +216,9 @@ internal data class OutboundEditorDocument(
 
     fun setEntries(path: String, entries: List<Pair<String, String>>): OutboundEditorDocument {
         val values = entries
-            .map { (key, value) -> key.trim() to value.trim() }
-            .filter { (key, _) -> key.isNotBlank() }
-            .associate { (key, value) -> key to JsonPrimitive(value) }
+            .map { [key, value] -> key.trim() to value.trim() }
+            .filter { [key, _] -> key.isNotBlank() }
+            .associate { [key, value] -> key to JsonPrimitive(value) }
         return copy(value = value.setPath(path, JsonObject(values).takeIf { it.isNotEmpty() }))
     }
 
@@ -259,6 +271,18 @@ internal data class OutboundEditorDocument(
             if (boolean("tls.enabled") && boolean("tls.reality.enabled") && boolean("tls.ech.enabled")) {
                 add(OutboundEditorValidationError("tls.ech.enabled", OutboundEditorValidationReason.REALITY_ECH_CONFLICT))
             }
+            if (usesXdrive) {
+                val encryption = text("encryption").trim()
+                if (encryption.isEmpty() || encryption.equals("none", ignoreCase = true)) {
+                    add(OutboundEditorValidationError("encryption", OutboundEditorValidationReason.REQUIRED))
+                }
+                if (boolean("tls.enabled") && boolean("tls.reality.enabled")) {
+                    add(OutboundEditorValidationError("tls.reality.enabled", OutboundEditorValidationReason.INVALID_VALUE))
+                }
+                if (boolean("multiplex.enabled")) {
+                    add(OutboundEditorValidationError("multiplex.enabled", OutboundEditorValidationReason.INVALID_VALUE))
+                }
+            }
             if (type == "vless" && boolean("tls.enabled")) {
                 val pins = text("tls.pinned_peer_cert_sha256")
                 if (pins.isNotBlank() && (boolean("tls.insecure") || boolean("tls.reality.enabled") ||
@@ -285,6 +309,12 @@ internal data class OutboundEditorDocument(
                 }
             }
             if (type == "http") addAll(validateHttpOptions())
+            schema.fields.firstOrNull { it.path == "connection_rotation_interval" && isVisible(it) }?.let { field ->
+                val interval = text(field.path)
+                if (interval.isNotBlank() && !isNonNegativeSingBoxDuration(interval)) {
+                    add(OutboundEditorValidationError(field.path, OutboundEditorValidationReason.INVALID_VALUE))
+                }
+            }
         }
         if (errors.isEmpty()) {
             val root = buildJsonObject { put("outbounds", JsonArray(listOf(configurationForExport()))) }

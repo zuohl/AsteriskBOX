@@ -5,7 +5,7 @@ package features.outbound.usecase
 
 import app.OutboundState
 import engine.singbox.config.SingBoxJson
-import engine.singbox.config.normalizedOutboundTlsFragment
+import engine.singbox.config.normalizedOutboundOptions
 import features.importing.ImportFingerprint
 import features.importing.importFingerprint
 import features.outbound.model.ImportedSingBoxOutbound
@@ -27,7 +27,7 @@ internal fun matchImportedOutbounds(
         fun matchContent(ignoreRewrittenReferences: Boolean) {
             val previousByContent = previous.filterNot { it.id in reusedIds }.groupBy { outbound ->
                 outboundIdentityFingerprint(outbound.type, outbound.remarks, outbound.json, ignoreRewrittenReferences)
-            }.mapValues { (_, matches) -> ArrayDeque(matches) }
+            }.mapValues { [_, matches] -> ArrayDeque(matches) }
             imported.forEachIndexed { index, outbound ->
                 if (index in this) return@forEachIndexed
                 val fingerprint = outboundIdentityFingerprint(
@@ -44,7 +44,7 @@ internal fun matchImportedOutbounds(
         // as configuration updates, retaining names, credentials and protocol fields
         // for matching otherwise identical occurrences.
         matchContent(ignoreRewrittenReferences = true)
-        importedByName.forEach { (name, importedMatches) ->
+        importedByName.forEach { [name, importedMatches] ->
             if (name.second.isBlank()) return@forEach
             val old = previousByName[name]?.singleOrNull() ?: return@forEach
             val item = importedMatches.singleOrNull() ?: return@forEach
@@ -63,7 +63,7 @@ internal fun outboundIdentityFingerprint(
     ignoreRewrittenReferences: Boolean = false,
 ): ImportFingerprint? = runCatching {
     val outbound = SingBoxJson.parseToJsonElement(json) as? JsonObject ?: return@runCatching null
-    val normalized = outbound.normalizedOutboundTlsFragment()
+    val normalized = outbound.normalizedOutboundOptions()
     val identity = if (ignoreRewrittenReferences) {
         JsonObject(normalized - "detour" - "domain_resolver")
     } else {

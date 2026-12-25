@@ -100,7 +100,7 @@ internal object MihomoYamlOutboundParser {
         }
         val proxies = options.fold(mappings) { nodes, option -> option.applyToYaml(nodes) }
         val detectedCount = proxies.size + issues.size
-        val accepted = proxies.mapNotNull { (index, proxy) ->
+        val accepted = proxies.mapNotNull { [index, proxy] ->
             val sourceType = proxy.stringOrEmpty("type").lowercase()
             val type = canonicalMihomoOutboundType(sourceType)
             if (type !in MihomoOutboundTypes) {
@@ -308,7 +308,7 @@ internal object MihomoYamlOutboundParser {
                     putIfNotBlank("obfs", stringOrEmpty("obfs"))
                     putHysteriaBandwidth("up", get("up") ?: get("upmbps"))
                     putHysteriaBandwidth("down", get("down") ?: get("downmbps"))
-                    hopIntervals("hop-interval").let { (minimum, _) ->
+                    hopIntervals("hop-interval").let { [minimum, _] ->
                         putIfNotBlank("hop_interval", minimum)
                     }
                     putModernQuicFields(this@toSingBoxOutbound)
@@ -348,7 +348,7 @@ internal object MihomoYamlOutboundParser {
                     putIfPositive("up_mbps", bandwidthMbps(get("up") ?: get("upmbps")))
                     putIfPositive("down_mbps", bandwidthMbps(get("down") ?: get("downmbps")))
                     if (serverPorts.usesPortHopping()) {
-                        val (minimum, maximum) = hopIntervals("hop-interval")
+                        val [minimum, maximum] = hopIntervals("hop-interval")
                         if (minimum.isNotBlank()) {
                             val from = hysteria2HopSeconds(minimum)
                             if (maximum.isNotBlank()) require(hysteria2HopSeconds(maximum) >= from)
@@ -554,7 +554,7 @@ internal object MihomoYamlOutboundParser {
                 }
                 "ws" -> {
                     val rawPath = options.stringOrEmpty("path")
-                    val (path, pathEarlyData) = extractWebSocketPathEarlyData(rawPath)
+                    val [path, pathEarlyData] = extractWebSocketPathEarlyData(rawPath)
                     val hasPathEarlyData = path != rawPath
                     putIfNotBlank("path", path)
                     options.headers()?.let { put("headers", it) }

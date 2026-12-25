@@ -200,8 +200,6 @@ internal fun SingBoxDnsRuleState.withVisibleManagedReferences(
 
 internal data class DnsRuleCardPresentation(
     val type: String,
-    val logicalMode: String,
-    val logicalChildCount: Int,
     val action: String,
     val target: String?,
     val matchRules: List<SingBoxDnsRuleState>,
@@ -211,8 +209,6 @@ internal fun SingBoxDnsRuleState.toDnsRuleCardPresentation(): DnsRuleCardPresent
     val ruleWithoutTarget = copy(server = "")
     return DnsRuleCardPresentation(
         type = type,
-        logicalMode = logicalMode,
-        logicalChildCount = logicalRules.size,
         action = action,
         target = server.takeIf {
             (action == "route" || action == "evaluate") && server.isNotBlank()
@@ -246,16 +242,6 @@ internal fun selectableDnsMatchResponseValues(
         }
         .distinctBy(DnsMatchResponseChoice::value)
         .toList()
-}
-
-internal suspend fun validateAndCommitDnsRuleState(
-    baseState: AppState,
-    candidateState: AppState,
-    validate: suspend (AppState) -> Unit,
-    commit: (AppState, AppState) -> Boolean,
-): Boolean {
-    validate(candidateState)
-    return commit(baseState, candidateState)
 }
 
 private val ManagedDnsReferenceFields =

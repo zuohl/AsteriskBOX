@@ -3,9 +3,6 @@
 
 package features.endpoint
 
-import android.content.Context
-import android.net.Uri
-import android.provider.OpenableColumns
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
@@ -13,13 +10,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material3.Text
 import androidx.compose.material3.MaterialTheme
@@ -31,6 +25,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import ui.components.AsteriskOverflowMenuButton
 import ui.components.AsteriskSearchTopAppBar
 import ui.components.AsteriskScaffold
 import androidx.compose.runtime.Composable
@@ -69,7 +64,7 @@ import features.importing.ImportResultPresentation
 import features.importing.ImportSource
 import features.importing.ImportStage
 import features.importing.importFailureResultPresentation
-import features.importing.readImportUtf8WithinLimit
+import features.importing.readImportFile
 import features.importing.reportImportFailure
 import features.importing.toImportResultPresentation
 import kotlinx.coroutines.CancellationException
@@ -79,7 +74,10 @@ import kotlinx.coroutines.withContext
 import app.R
 import ui.clipboard.getPlainText
 import ui.clipboard.setPlainText
+import ui.components.AsteriskInfoChip
 import ui.components.EditDeleteDropdownMenu
+import ui.components.ManagementCardContent
+import ui.components.ManagementCardGrid
 import ui.components.WarningConfirmDialog
 import ui.components.singBoxOptionLabel
 import ui.layout.pageContentPaddingWithCutout
@@ -207,7 +205,7 @@ internal fun EndpointListPage(padding: PaddingValues) {
         scope.launch {
             try {
                 val uri = services.importFilePicker() ?: return@launch
-                val file = withContext(Dispatchers.IO) { context.readEndpointImportFile(uri) }
+                val file = withContext(Dispatchers.IO) { context.readImportFile(uri) }
                 importContent(file.content, ImportSource.FILE, file.displayName)
             } catch (error: CancellationException) {
                 throw error
@@ -233,7 +231,7 @@ internal fun EndpointListPage(padding: PaddingValues) {
                     placeholder = stringResource(R.string.endpoint_search),
                     title = {
                         Column {
-                            Text(stringResource(R.string.endpoint_management))
+                            Text(stringResource(R.string.settings_endpoint_management))
                             AnimatedContent(
                                 targetState = visibleEndpoints.size,
                                 transitionSpec = AsteriskMotion.fadeThrough(countEffectsMotion),
@@ -368,13 +366,7 @@ internal fun EndpointListPage(padding: PaddingValues) {
             outerPadding = padding,
             isWideScreen = isWideScreen,
         )
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(300.dp),
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = pageListPadding(contentPadding),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+        ManagementCardGrid(contentPadding = pageListPadding(contentPadding)) { multiColumn ->
             if (visibleEndpoints.isEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     EndpointEmptyState(hasQuery = query.isNotBlank())
@@ -383,6 +375,7 @@ internal fun EndpointListPage(padding: PaddingValues) {
                 items(visibleEndpoints, key = SingBoxEndpointState::id) { endpoint ->
                     EndpointCard(
                         endpoint = endpoint,
+                        multiColumn = multiColumn,
                         onEdit = {
                             navigator.push(Route.EndpointEdit(endpointId = endpoint.id))
                         },
@@ -401,7 +394,7 @@ internal fun EndpointListPage(padding: PaddingValues) {
         }
     }
 
-    qr?.let { (title, url) ->
+    qr?.let { [title, url] ->
         OutboundQrCodeDialog(title, url) { qr = null }
     }
     WarningConfirmDialog(
@@ -441,6 +434,7 @@ internal fun EndpointListPage(padding: PaddingValues) {
 @Composable
 private fun EndpointCard(
     endpoint: SingBoxEndpointState,
+    multiColumn: Boolean,
     onEdit: () -> Unit,
     onCopy: (String?) -> Unit,
     onShowQr: (String) -> Unit,
@@ -453,30 +447,14 @@ private fun EndpointCard(
         modifier = modifier,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, top = 14.dp, bottom = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    endpoint.remarks.ifBlank { endpointTypeTitle(endpoint.type) },
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    endpointTypeTitle(endpoint.type),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+        val type = endpointTypeTitle(endpoint.type)
+        val title = endpoint.remarks.ifBlank { type }
+        val menu: @Composable () -> Unit = {
             Box {
-                IconButton(onClick = { menuExpanded = true }) {
-                    Icon(Icons.Rounded.MoreVert, stringResource(R.string.common_more))
-                }
+                AsteriskOverflowMenuButton(
+                    onClick = { menuExpanded = true },
+                    contentDescription = stringResource(R.string.common_more),
+                )
                 EditDeleteDropdownMenu(
                     expanded = menuExpanded,
                     onDismissRequest = { menuExpanded = false },
@@ -517,6 +495,34 @@ private fun EndpointCard(
                 }
             }
         }
+        if (multiColumn) {
+            ManagementCardContent(title = title, multiColumn = true, menu = menu) {
+                AsteriskInfoChip(text = type)
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, top = 14.dp, bottom = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        type,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                menu()
+            }
+        }
     }
 }
 
@@ -542,7 +548,7 @@ private fun EndpointEmptyState(hasQuery: Boolean) {
             )
             Text(
                 stringResource(
-                    if (hasQuery) R.string.endpoint_search_empty else R.string.endpoint_empty,
+                    if (hasQuery) R.string.common_no_matches else R.string.endpoint_empty,
                 ),
                 style = MaterialTheme.typography.titleMedium,
             )
@@ -600,30 +606,4 @@ private fun SingBoxEndpointState.matchesQuery(query: String, localizedType: Stri
         remarks.contains(normalized, ignoreCase = true) ||
         type.contains(normalized, ignoreCase = true) ||
         localizedType.contains(normalized, ignoreCase = true)
-}
-
-private data class EndpointImportFile(
-    val content: String,
-    val displayName: String?,
-)
-
-private fun Context.readEndpointImportFile(uri: Uri): EndpointImportFile {
-    val displayName = runCatching {
-        contentResolver.query(
-            uri,
-            arrayOf(OpenableColumns.DISPLAY_NAME),
-            null,
-            null,
-            null,
-        )?.use { cursor ->
-            val column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (column >= 0 && cursor.moveToFirst()) cursor.getString(column) else null
-        }
-    }.getOrNull()
-        ?.takeIf(String::isNotBlank)
-        ?: uri.lastPathSegment
-    val content = contentResolver.openInputStream(uri)?.use { input ->
-        input.readImportUtf8WithinLimit()
-    } ?: throw IllegalArgumentException()
-    return EndpointImportFile(content, displayName)
 }

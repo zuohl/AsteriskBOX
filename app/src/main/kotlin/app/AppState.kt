@@ -18,6 +18,7 @@ import app.modes.SingBoxModeRule
 import app.modes.SingBoxProxyGroupLayoutTabs
 import app.modes.SingBoxProxyLayoutAuto
 import app.modes.SingBoxProxySortDefault
+import app.modes.QuickSettingsTileLongPressOpenApp
 import engine.singbox.DefaultSingBoxControlPort
 import engine.singbox.DefaultEbpfLocalDataPlane
 import engine.singbox.DefaultEbpfSharedDataPlane
@@ -33,6 +34,7 @@ import engine.singbox.DefaultSingBoxRouteRules
 import engine.singbox.DefaultSingBoxSnifferProtocols
 import engine.singbox.DefaultSingBoxSnifferTimeout
 import engine.singbox.config.withIpv4FakeIpSettings
+import engine.proxy.DefaultRootSocks5Port
 import engine.root.RootModeEngine
 import engine.vpn.VpnDefaults
 import features.resources.ResourceFileSourceDefault
@@ -54,6 +56,7 @@ data class AppState(
     val autoHideNavigationBar: Boolean = false,
     val navigationBarStyle: Int = NavigationBarStyleClassic,
     val mainSwitchLocation: Int = MainSwitchLocationNavigationBar,
+    val quickSettingsTileLongPress: Int = QuickSettingsTileLongPressOpenApp,
 
     val outboundGroups: List<OutboundGroupState> = emptyList(),
     val nextOutboundGroupId: Int = 1,
@@ -175,9 +178,10 @@ data class AppState(
     val ebpfLocalDnsMode: String = DefaultEbpfDnsMode,
     val ebpfSharedDnsMode: String = DefaultEbpfDnsMode,
     val tunBypassRuleSetTags: List<String> = emptyList(),
+    val enableRootDeepSleep: Boolean = false,
     val enableRootFakeIcmp: Boolean = false,
     val enableRootIpv6Disabler: Boolean = false,
-    val socks5ProxyPort: String = RootModeEngine.DefaultTun2SocksProxyPort.toString(),
+    val socks5ProxyPort: String = DefaultRootSocks5Port.toString(),
     val bpf2SocksBridgePort: String = RootModeEngine.DefaultBpf2SocksBridgePort.toString(),
 
     val serviceControl: ServiceControlSettings = ServiceControlSettings(),
@@ -198,9 +202,6 @@ data class AppState(
     val proxyAppListSelectedApps: List<String> = emptyList(),
 )
 
-val AppState.effectiveLocalDnsEnabled: Boolean
-    get() = enableLocalDns
-
 /**
  * Whether [previous] and this state disagree on any field that feeds the compiled
  * outbound section of the sing-box configuration: the outbound list itself, and each
@@ -212,7 +213,7 @@ val AppState.effectiveLocalDnsEnabled: Boolean
 internal fun AppState.outboundConfigChangedFrom(previous: AppState): Boolean {
     if (outbounds != previous.outbounds) return true
     if (outboundGroups.size != previous.outboundGroups.size) return true
-    return outboundGroups.zip(previous.outboundGroups).any { (current, prior) ->
+    return outboundGroups.zip(previous.outboundGroups).any { [current, prior] ->
         current.id != prior.id ||
             current.name != prior.name ||
             current.enabled != prior.enabled ||
@@ -243,10 +244,10 @@ internal fun AppState.withSettledConfigRestart(previous: AppState): AppState {
 }
 
 val AppState.rootIpv6DataPathEnabled: Boolean
-    get() = enableIpv6 || (effectiveLocalDnsEnabled && !enableRootIpv6Disabler)
+    get() = enableIpv6 || (enableLocalDns && !enableRootIpv6Disabler)
 
 val AppState.effectiveFakeIpEnabled: Boolean
-    get() = effectiveLocalDnsEnabled && enableFakeIp
+    get() = enableLocalDns && enableFakeIp
 
 val AppState.requiresGlobalProxyAppMode: Boolean
     get() = runMode.isRootRunMode() && effectiveFakeIpEnabled &&

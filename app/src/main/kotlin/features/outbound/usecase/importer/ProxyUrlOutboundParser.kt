@@ -673,7 +673,9 @@ internal object ProxyUrlOutboundParser {
         val serverName = query.param("sni", "peer", "serverName", "servername")
         val insecure = query.insecureTls()
         val fingerprint = query.param("fp", "fingerprint").checkedTlsFingerprint()
-        val realityPublicKey = query.param("pbk", "public-key", "public_key")
+        // A VLESS link can retain inactive REALITY fields after switching to TLS.
+        val explicitTls = type == "vless" && query.allValues("security").any { it.equals("tls", ignoreCase = true) }
+        val realityPublicKey = if (explicitTls) "" else query.param("pbk", "public-key", "public_key")
         val realityShortId = query.param("sid", "short-id", "short_id")
         return buildJsonObject {
             put("enabled", true)
@@ -799,7 +801,7 @@ internal object ProxyUrlOutboundParser {
             }
         require(headers.isNotEmpty()) { "Naive extra headers are empty" }
         return buildJsonObject {
-            headers.forEach { (name, value) -> put(name, value) }
+            headers.forEach { [name, value] -> put(name, value) }
         }
     }
 
@@ -819,7 +821,7 @@ internal object ProxyUrlOutboundParser {
                     putIfNotBlank("method", query.param("method"))
                 }
                 "ws" -> {
-                    val (path, pathEarlyData) = extractWebSocketPathEarlyData(query.param("path"))
+                    val [path, pathEarlyData] = extractWebSocketPathEarlyData(query.param("path"))
                     putIfNotBlank("path", path)
                     query.param("host").takeIf(String::isNotBlank)?.let { host ->
                         put("headers", buildJsonObject { put("Host", host) })

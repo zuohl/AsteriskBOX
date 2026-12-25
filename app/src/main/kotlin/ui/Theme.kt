@@ -61,7 +61,6 @@ import ui.theme.LocalSpacing
 import ui.theme.ThemeResolution
 import ui.theme.resolveTheme
 
-val LocalColorMode = compositionLocalOf { ColorModeSystem }
 private val LocalResolvedDarkTheme = compositionLocalOf { false }
 
 private const val ThemeSchemeSwitchFraction = 0.35f
@@ -72,6 +71,7 @@ fun AppTheme(
     colorMode: Int = ColorModeSystem,
     keyColor: Color? = null,
     systemDark: Boolean,
+    transparentWindow: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     SynchronizeSplashTheme(colorMode)
@@ -127,7 +127,6 @@ fun AppTheme(
     }
 
     CompositionLocalProvider(
-        LocalColorMode provides colorMode,
         LocalResolvedDarkTheme provides displayedIsDark,
         LocalReduceMotion provides !animationsEnabled,
     ) {
@@ -136,6 +135,7 @@ fun AppTheme(
                 SystemBarAppearance(
                     colorScheme = displayedScheme,
                     isDark = systemBarIsDark,
+                    transparentWindow = transparentWindow,
                 )
                 ThemeTransitionOverlay(
                     transitionActive = transitionActive,
@@ -163,7 +163,6 @@ internal fun AsteriskOverlayTheme(
         hasCustomSeed = keyColor != null,
     )
     CompositionLocalProvider(
-        LocalColorMode provides colorMode,
         LocalResolvedDarkTheme provides resolution.isDark,
         LocalReduceMotion provides !rememberSystemAnimationsEnabled(),
         LocalSpacing provides AsteriskSpacing(),
@@ -331,6 +330,9 @@ internal fun DialogSystemBarAppearance() {
     val window = (view.parent as? DialogWindowProvider)?.window ?: return
     val isDark = isInDarkTheme()
     SideEffect {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
         WindowCompat.getInsetsController(window, view).apply {
             isAppearanceLightStatusBars = !isDark
             isAppearanceLightNavigationBars = !isDark
@@ -342,12 +344,14 @@ internal fun DialogSystemBarAppearance() {
 private fun SystemBarAppearance(
     colorScheme: ColorScheme,
     isDark: Boolean,
+    transparentWindow: Boolean,
 ) {
     val view = LocalView.current
     if (view.isInEditMode) return
     SideEffect {
         val window = (view.context as? Activity)?.window ?: return@SideEffect
-        window.setBackgroundDrawable(colorScheme.surface.toArgb().toDrawable())
+        val background = if (transparentWindow) Color.Transparent else colorScheme.surface
+        window.setBackgroundDrawable(background.toArgb().toDrawable())
         WindowCompat.getInsetsController(window, view).apply {
             isAppearanceLightStatusBars = !isDark
             isAppearanceLightNavigationBars = !isDark

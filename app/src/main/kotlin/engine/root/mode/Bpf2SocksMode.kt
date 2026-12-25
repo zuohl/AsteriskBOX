@@ -13,10 +13,11 @@ import engine.root.daemon.config.AsteriskdMode
 import engine.root.daemon.config.AsteriskdModeOptions
 
 private const val RootBpf2SocksListenAddress = "0.0.0.0"
-private const val RootBpf2SocksSocksInboundAddress = "127.0.0.1"
 
 internal fun RootConfigBuildContext.buildBpf2SocksStartConfig(): RootModeStartConfig {
     val appState = appState
+    val bridgePort = appState.bpf2SocksBridgePortValue()
+    require(bridgePort != bridgeOptions.port) { "BPF bridge and SOCKS5 ports must differ" }
     val rootStartConfig = buildRootStartConfig()
     val iptablesConfig = buildRootIptablesConfig().copy(enableEbpfRules = true)
     return RootModeStartConfig(
@@ -30,8 +31,8 @@ internal fun RootConfigBuildContext.buildBpf2SocksStartConfig(): RootModeStartCo
             helper = AsteriskdBpf2SocksHelper(
                 executablePath = rootStartConfig.runtimePaths.bpf2SocksExecutablePath,
                 bridgeListenAddress = RootBpf2SocksListenAddress,
-                bridgePort = appState.bpf2SocksBridgePortValue(),
-                socksHost = RootBpf2SocksSocksInboundAddress,
+                bridgePort = bridgePort,
+                socksHost = bridgeOptions.listenAddress,
                 socksPort = bridgeOptions.port,
                 flowMetadataToken = bridgeOptions.password,
             ),

@@ -63,10 +63,12 @@ import app.ResourceFileStatus
 import ui.components.AsteriskChipTone
 import ui.components.AsteriskInfoChip
 import ui.components.AsteriskModalBottomSheet
+import ui.components.AsteriskOverflowMenuButton
 import ui.components.AsteriskSaveButton
 import ui.components.AsteriskStatusCard
 import ui.components.AsteriskStatusCardHeader
 import ui.components.AsteriskTonalButton
+import ui.components.sheetBottomInsetPadding
 import ui.text.formatTemplate
 import utils.ReadableByteUnit
 import utils.toReadableBytes
@@ -245,6 +247,7 @@ internal fun CustomResourceSourceEditorSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .sheetBottomInsetPadding()
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 24.dp),
         ) {
@@ -482,15 +485,11 @@ private fun ResourceFileCardSurface(
             )
             Box {
                 when (updateState) {
-                    ResourceFileUpdateDisplayState.Idle -> IconButton(
+                    ResourceFileUpdateDisplayState.Idle -> AsteriskOverflowMenuButton(
                         onClick = { menuExpanded = true },
+                        contentDescription = stringResource(R.string.common_more_actions),
                         enabled = actionsEnabled,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MoreVert,
-                            contentDescription = stringResource(R.string.common_more_actions),
-                        )
-                    }
+                    )
 
                     ResourceFileUpdateDisplayState.Queued -> IconButton(
                         onClick = {},
@@ -616,7 +615,11 @@ internal fun CustomResourceFileEditorSheet(
         },
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 24.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .sheetBottomInsetPadding()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 24.dp),
         ) {
             OutlinedTextField(
                 state = nameState,

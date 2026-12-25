@@ -3,9 +3,15 @@
 
 package features.singbox
 
+import app.modes.SingBoxModeDirect
+import app.modes.SingBoxModeRule
+import app.modes.SingBoxProxyGroupLayoutExpandable
 import app.modes.SingBoxProxyLayoutAuto
 import app.modes.SingBoxProxyLayoutDouble
 import app.AppState
+import app.ManagedTagKind
+import app.managedOutboundGroupLandingTag
+import app.managedTagIdentityOrNull
 import app.modes.SingBoxProxyLayoutMultiple
 import app.modes.SingBoxProxyLayoutSingle
 import app.modes.SingBoxProxySortDefault
@@ -17,6 +23,10 @@ import engine.singbox.config.APP_DIRECT_OUTBOUND
 import engine.singbox.config.APP_GLOBAL_SELECTOR
 import engine.singbox.runtime.SingBoxProxiesState
 import engine.singbox.runtime.SingBoxProxyGroup
+import engine.singbox.runtime.SingBoxProxyNode
+import engine.singbox.runtime.delayTestLeaf
+import features.proxy.ProxyLocateTarget
+import features.proxy.proxyNodeTarget
 
 internal enum class SingBoxProxyDelayStatus {
     NotTested,
@@ -68,6 +78,29 @@ internal fun managedOutboundAlias(state: AppState, tag: String?): String? {
         ?.takeIf { label -> label.isNotBlank() }
 }
 
+internal data class HomeOutbound(val group: String?, val node: String?, val testableNode: String? = null)
+
+internal fun SingBoxProxiesState.homeOutbound(mode: Int, routeFinal: String): HomeOutbound {
+    if (mode == SingBoxModeDirect) return HomeOutbound(null, APP_DIRECT_OUTBOUND)
+    // Match the route compiler's fallback when the configured outbound is no longer available.
+    val target = routeFinal.trim().takeIf { tag ->
+        mode == SingBoxModeRule && tag.isNotEmpty() && hasRouteTarget(tag)
+    } ?: APP_GLOBAL_SELECTOR
+    val group = groups.firstOrNull { it.name == target }
+    val node = if (group == null && target == APP_GLOBAL_SELECTOR) null else delayTestLeaf(target)
+    val testable = node?.takeIf { it != APP_DIRECT_OUTBOUND && it != APP_GLOBAL_SELECTOR && it in nodeByName }
+    return HomeOutbound(group?.name, node, testable)
+}
+
+private fun SingBoxProxiesState.hasRouteTarget(tag: String): Boolean {
+    if (tag == APP_DIRECT_OUTBOUND || tag in nodeByName || groups.any { it.name == tag }) return true
+    // A landing replaces the member in the group, but route.final can still address the original
+    // outbound. Only tags actually listed by the command API support a URL test.
+    val identity = managedTagIdentityOrNull(tag) ?: return false
+    return identity.kind == ManagedTagKind.OUTBOUND && identity.id != null &&
+        managedOutboundGroupLandingTag(identity.id) in nodeByName
+}
+
 /**
  * Follows the global selector down through nested groups to the node that
  * actually carries traffic. The runtime names nodes by their managed tag.
@@ -89,10 +122,78 @@ internal fun activeSingBoxNodeTag(proxies: SingBoxProxiesState): String? {
 internal fun prioritizeGlobalSingBoxProxyGroup(
     proxies: SingBoxProxiesState,
 ): SingBoxProxiesState {
-    val (globalSelector, remainingGroups) = proxies.groups.partition { group ->
+    val [globalSelector, remainingGroups] = proxies.groups.partition { group ->
         group.name == APP_GLOBAL_SELECTOR
     }
     return proxies.copy(groups = globalSelector + remainingGroups)
+}
+
+// The command API identifies members by tag. Display labels can collide across subscriptions.
+internal fun resolveJumpTargetProxyGroup(
+    tag: String,
+    visibleGroupsByName: Map<String, SingBoxProxyGroup>,
+): SingBoxProxyGroup? = visibleGroupsByName[tag]?.takeUnless { it.hidden }
+
+private fun SingBoxProxyGroup.matchesQuery(keyword: String): Boolean =
+    displayName.contains(keyword, ignoreCase = true) || name.contains(keyword, ignoreCase = true)
+
+private fun matchesSingBoxProxyNodeQuery(
+    node: SingBoxProxyNode,
+    keyword: String,
+    displayNames: Map<String, String>,
+    protocolTypes: Map<String, String>,
+): Boolean {
+    val protocol = protocolTypes[node.name] ?: node.type
+    return node.name.contains(keyword, ignoreCase = true) ||
+        displayNames[node.name]?.contains(keyword, ignoreCase = true) == true ||
+        protocol.contains(keyword, ignoreCase = true) ||
+        protocol.displaySingBoxProtocolName().contains(keyword, ignoreCase = true)
+}
+
+internal fun shouldClearSearchForProxyGroupJump(
+    groupLayout: Int,
+    query: String,
+    targetGroup: SingBoxProxyGroup,
+    targetNodeName: String?,
+    visibleProxies: SingBoxProxiesState,
+    displayNames: Map<String, String>,
+    protocolTypes: Map<String, String>,
+): Boolean {
+    val keyword = query.trim()
+    if (keyword.isEmpty()) return false
+    val expandable = groupLayout == SingBoxProxyGroupLayoutExpandable
+    if (expandable && targetGroup.matchesQuery(keyword)) return false
+    if (targetGroup.all.isEmpty()) return expandable
+    val hasSelection = targetNodeName != null && targetNodeName in targetGroup.all
+    return targetGroup.all.none { member ->
+        (!hasSelection || member == targetNodeName) &&
+            matchesSingBoxProxyNodeQuery(visibleProxies.node(member), keyword, displayNames, protocolTypes)
+    }
+}
+
+internal fun resolveExpandableProxyLocateTarget(
+    sections: List<SingBoxProxyGroupSection>,
+    targetGroupName: String,
+    currentNodeName: String?,
+    columns: Int,
+    isExpanded: (SingBoxProxyGroup) -> Boolean,
+): ProxyLocateTarget? {
+    var itemIndex = 0
+    for ((group, nodes) in sections) {
+        if (group.name == targetGroupName) {
+            val nodeIndex = currentNodeName
+                ?.takeIf(String::isNotBlank)
+                ?.let { name -> nodes.indexOf(name) }
+                ?: -1
+            return if (nodeIndex >= 0 && isExpanded(group)) {
+                proxyNodeTarget(itemIndex + 1, nodeIndex, columns, nodes[nodeIndex])
+            } else {
+                ProxyLocateTarget(itemIndex, itemIndex, null)
+            }
+        }
+        itemIndex += 1 + if (isExpanded(group)) nodes.size.coerceAtLeast(1) else 0
+    }
+    return null
 }
 
 internal fun reduceSingBoxProxyNodeNames(
@@ -104,27 +205,20 @@ internal fun reduceSingBoxProxyNodeNames(
     testingBaselines: Map<String, Long> = emptyMap(),
     failedNodes: Set<String> = emptySet(),
     protocolTypes: Map<String, String> = emptyMap(),
+    sortProxies: SingBoxProxiesState = proxies,
 ): List<String> {
     val keyword = query.trim()
-    return group?.all
-        ?.filter { nodeName ->
-            val node = proxies.node(nodeName)
-            val protocolType = protocolTypes[nodeName] ?: node.type
-            val displayType = protocolType.displaySingBoxProtocolName()
-            keyword.isEmpty() ||
-                node.name.contains(keyword, ignoreCase = true) ||
-                displayNames[nodeName]?.contains(keyword, ignoreCase = true) == true ||
-                protocolType.contains(keyword, ignoreCase = true) ||
-                displayType.contains(keyword, ignoreCase = true)
-        }
-        ?.sortSingBoxProxyNodeNames(
-            proxies = proxies,
-            sort = resolveSingBoxProxySort(sort),
-            displayNames = displayNames,
-            testingBaselines = testingBaselines,
-            failedNodes = failedNodes,
-        )
-        .orEmpty()
+    val members = group?.all ?: return emptyList()
+    val filtered = if (keyword.isEmpty()) members else members.filter { name ->
+        matchesSingBoxProxyNodeQuery(proxies.node(name), keyword, displayNames, protocolTypes)
+    }
+    return filtered.sortSingBoxProxyNodeNames(
+        proxies = sortProxies,
+        sort = resolveSingBoxProxySort(sort),
+        displayNames = displayNames,
+        testingBaselines = testingBaselines,
+        failedNodes = failedNodes,
+    )
 }
 
 internal data class SingBoxProxyGroupSection(
@@ -140,13 +234,14 @@ internal fun reduceSingBoxProxyGroupSections(
     testingBaselines: Map<String, Long>,
     failedNodes: Set<String>,
     protocolTypes: Map<String, String> = emptyMap(),
+    sortProxies: SingBoxProxiesState = proxies,
 ): List<SingBoxProxyGroupSection> {
     val keyword = query.trim()
     return proxies.groups.mapNotNull { group ->
-        val matchesGroup = group.displayName.contains(keyword, ignoreCase = true) ||
-            group.name.contains(keyword, ignoreCase = true)
+        val matchesGroup = group.matchesQuery(keyword)
         val nodes = reduceSingBoxProxyNodeNames(
             group = group,
+            sortProxies = sortProxies,
             proxies = proxies,
             query = if (matchesGroup) "" else keyword,
             sort = sort,

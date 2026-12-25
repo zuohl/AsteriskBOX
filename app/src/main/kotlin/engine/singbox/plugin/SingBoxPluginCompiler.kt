@@ -65,10 +65,14 @@ internal fun compilePluginOutbounds(
     root: JsonObject,
     pluginProtocols: Collection<String>,
     target: PluginTarget?,
+    reservedPorts: Set<Int> = emptySet(),
 ): PluginCompiledConfig {
     val outbounds = root["outbounds"] as? JsonArray ?: return PluginCompiledConfig(root, emptyList())
     val plans = mutableListOf<PluginOutboundPlan>()
-    val usedPorts = mutableSetOf<Int>()
+    val usedPorts = reservedPorts.toMutableSet()
+    (root["inbounds"] as? JsonArray)?.forEach { inbound ->
+        ((inbound as? JsonObject)?.get("listen_port") as? JsonPrimitive)?.intOrNull?.let(usedPorts::add)
+    }
     val inbounds = (root["inbounds"] as? JsonArray).orEmptyArray().toMutableList()
     val mappingRules = mutableListOf<JsonObject>()
 
@@ -146,7 +150,7 @@ internal fun compilePluginOutbounds(
             val mappingTag = "$PluginMappingInboundPrefix${plans.size + 1}"
             val extraPaths = if (landingDetour != null && requirement == PluginOutbounds.shadowQuic) {
                 outbound.sunnyQuicExtraPaths().mapIndexed { index, path ->
-                    val (host, port) = requireNotNull(path.pluginServerAddress())
+                    val [host, port] = requireNotNull(path.pluginServerAddress())
                     val listenPort = allocateLoopbackPort(usedPorts)
                     addMapping("$mappingTag-path-${index + 1}", listenPort, host, port, landingDetour)
                     joinAddress(PluginSocksHost, listenPort)
@@ -759,7 +763,7 @@ private fun buildNaiveConfig(
     }
     val urlHost = if (proxyHost.contains(':')) "[$proxyHost]" else proxyHost
     val extraHeaders = (outbound["extra_headers"] as? JsonObject).orEmpty()
-        .mapNotNull { (name, value) ->
+        .mapNotNull { [name, value] ->
             val text = when (value) {
                 // sing-box accepts a header value as a string or a list of strings.
                 is JsonArray -> value.mapNotNull { item -> (item as? JsonPrimitive)?.contentOrNull }

@@ -16,6 +16,7 @@ import features.resources.ResourceFileGeositeGoogleUrl
 import features.resources.ResourceFileSingBoxCoreName
 import features.resources.ResourceFileSourceCustom
 import features.resources.ResourceFileSourceDefault
+import features.selector.selectorGroupMembersByReference
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
@@ -163,6 +164,7 @@ data class SingBoxSelectorState(
 
 const val SingBoxRouteRuleActionRoute = "route"
 const val SingBoxRouteRuleActionReject = "reject"
+const val SingBoxRouteRuleActionResolve = "resolve"
 const val SingBoxRouteRuleTypeDefault = "default"
 const val SingBoxRouteRuleTypeLogical = "logical"
 const val SingBoxRouteRuleLogicalModeAnd = "and"
@@ -174,6 +176,16 @@ internal fun List<String>.sanitizedRouteNetworkTypes(): List<String> {
     val selected = map { value -> value.trim().lowercase() }.toSet()
     return SingBoxRouteNetworkTypes.filter(selected::contains)
 }
+
+@Stable
+@Serializable
+data class SingBoxRouteResolveOptions(
+    val server: String = "",
+    val strategy: String = "",
+    val routeOnly: Boolean = false,
+    val disableCache: Boolean = false,
+    val timeout: String = "",
+)
 
 @Stable
 @Serializable
@@ -214,6 +226,7 @@ data class SingBoxRouteRuleState(
     val outbound: String = "",
     val rejectMethod: String = "default",
     val rejectNoDrop: Boolean = false,
+    val resolveOptions: SingBoxRouteResolveOptions = SingBoxRouteResolveOptions(),
     val authUser: List<String> = emptyList(),
     val client: List<String> = emptyList(),
     val packageNameRegex: List<String> = emptyList(),
@@ -526,22 +539,24 @@ fun AppState.withRemovedManagedOutboundTags(
     val unavailableTags = removedTags - availableTargetTags
     if (unavailableTags.isEmpty()) return this
     val unavailableWithDependencies = unavailableTags.toMutableSet()
+    val groupMembers by lazy(LazyThreadSafetyMode.NONE) { selectorGroupMembersByReference() }
     var updatedSelectors = selectors
     var updatedOutbounds = outbounds
     while (true) {
         updatedSelectors = updatedSelectors.map { selector ->
-            val members = selector.outbounds.filterNot(unavailableWithDependencies::contains)
+            val members = selector.outbounds.filterNot { it.selectorMemberTag() in unavailableWithDependencies }
             selector.copy(
                 outbounds = members,
-                default = if (selector.type == SingBoxSelectorTypeUrlTest) {
-                    ""
-                } else {
-                    selector.default.takeIf { tag ->
-                        tag in members || (
-                            selector.nodeNameRegex.isNotBlank() && tag !in unavailableWithDependencies
-                            )
+                default = when {
+                    selector.type == SingBoxSelectorTypeUrlTest -> ""
+                    selector.nodeNameRegex.isNotBlank() ->
+                        selector.default.takeUnless(unavailableWithDependencies::contains).orEmpty()
+                    else -> {
+                        val tags = members.asSequence().flatMap { reference ->
+                            groupMembers[reference]?.asSequence() ?: sequenceOf(reference.selectorMemberTag())
+                        }.filterNot(unavailableWithDependencies::contains)
+                        selector.default.takeIf { it in tags } ?: tags.firstOrNull().orEmpty()
                     }
-                        ?: members.firstOrNull().orEmpty()
                 },
             )
         }

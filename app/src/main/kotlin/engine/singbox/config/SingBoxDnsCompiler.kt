@@ -15,7 +15,6 @@ import app.SingBoxDnsRuleTypeLogical
 import app.SingBoxDnsServerState
 import app.SingBoxDnsServerTypes
 import app.effectiveFakeIpEnabled
-import app.effectiveLocalDnsEnabled
 import app.withPrunedDnsEvaluationReferences
 import engine.network.normalizedFakeIpIpv4Pool
 import engine.singbox.DefaultSingBoxDnsServers
@@ -53,7 +52,7 @@ internal object SingBoxDnsCompiler {
         appState: AppState,
         hostsResourcePaths: Map<Int, String> = emptyMap(),
     ): SingBoxDnsCompileResult? {
-        if (!appState.effectiveLocalDnsEnabled) return null
+        if (!appState.enableLocalDns) return null
         val normalized = appState.withIpv4FakeIpSettings()
         if (normalized !== appState) return compile(normalized, hostsResourcePaths)
 
@@ -227,7 +226,7 @@ internal fun SingBoxDnsRuleState.sanitized(): SingBoxDnsRuleState {
         match.field.trim() !in SingBoxDnsRuleMatchers && match.values.any(String::isNotBlank)
     }
     val lostEnabledChild = type == SingBoxDnsRuleTypeLogical &&
-        logicalRules.zip(children).any { (previous, updated) -> previous.enabled && !updated.enabled }
+        logicalRules.zip(children).any { [previous, updated] -> previous.enabled && !updated.enabled }
     // Removing an unsupported condition must never turn a saved rule into a broader match.
     return copy(
         enabled = enabled && !lostMatcher && !lostEnabledChild,
@@ -243,7 +242,7 @@ internal fun SingBoxDnsRuleState.sanitized(): SingBoxDnsRuleState {
             .map(SingBoxDnsRuleMatchState::sanitized)
             .filter { match -> match.field in SingBoxDnsRuleMatchers && match.values.isNotEmpty() }
             .groupBy(SingBoxDnsRuleMatchState::field)
-            .map { (field, matches) ->
+            .map { [field, matches] ->
                 SingBoxDnsRuleMatchState(
                     field = field,
                     values = matches.flatMap(SingBoxDnsRuleMatchState::values)
@@ -286,7 +285,7 @@ private fun SingBoxDnsServerState.toJson(hostsPaths: List<String>): JsonObject =
             val hosts = parsePredefinedHosts(predefinedHosts)
             if (hosts.isNotEmpty()) {
                 putJsonObject("predefined") {
-                    hosts.forEach { (domain, addresses) ->
+                    hosts.forEach { [domain, addresses] ->
                         if (addresses.size == 1) {
                             put(domain, addresses.first())
                         } else {
@@ -441,7 +440,7 @@ private fun compileDnsRuleMatch(rule: SingBoxDnsRuleState): JsonObject = buildJs
                 val addressMap = parseRuleAddressMap(match.values)
                 if (addressMap.isNotEmpty()) {
                     putJsonObject(match.field) {
-                        addressMap.forEach { (name, addresses) ->
+                        addressMap.forEach { [name, addresses] ->
                             putJsonArray(name) { addresses.forEach(::add) }
                         }
                     }

@@ -9,11 +9,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonPrimitive
 
-internal data class CoreLogFile(
-    val path: String,
-    val defaultLevel: String,
-)
-
 internal data class ParsedCoreLogLine(
     val time: String?,
     val level: String,
@@ -33,7 +28,7 @@ internal fun parseCoreLogLine(line: String, defaultLevel: String): ParsedCoreLog
     parseAsteriskdJsonLogLine(trimmedLine)?.let { parsed -> return parsed }
 
     SingBoxLogLineRegex.matchEntire(trimmedLine)?.let { match ->
-        val (time, level, message) = match.destructured
+        val [time, level, message] = match.destructured
         return ParsedCoreLogLine(
             time = time.replace('/', '-'),
             level = level,
@@ -42,7 +37,7 @@ internal fun parseCoreLogLine(line: String, defaultLevel: String): ParsedCoreLog
     }
 
     SingBoxLogLineWithoutLevelRegex.matchEntire(trimmedLine)?.let { match ->
-        val (time, message) = match.destructured
+        val [time, message] = match.destructured
         return ParsedCoreLogLine(
             time = time.replace('/', '-'),
             level = defaultLevel,

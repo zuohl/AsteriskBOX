@@ -8,40 +8,26 @@ import features.dns.DnsConfigurationMatchEditor
 import engine.singbox.config.DnsConfigurationMatchFields
 import engine.singbox.config.mapDnsConfigurationTags
 import engine.singbox.config.DnsConfigurationServerTypes
+import features.dns.dnsServerTypeLabel
 import features.dns.hasValidDnsConfigurationMatchers
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.layout.Arrangement
-import ui.layout.rememberRuleGridColumns
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import ui.components.EditDeleteDropdownMenu
 import ui.components.SectionedLazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import ui.components.AsteriskScaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import ui.components.AsteriskTopAppBar
 import androidx.compose.runtime.Composable
@@ -54,12 +40,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.AppState
 import app.LocalAppServices
@@ -67,7 +50,9 @@ import app.LocalAppStateStore
 import app.LocalIsWideScreen
 import app.LocalNavigator
 import app.LocalUpdateAppState
+import app.SingBoxRouteResolveOptions
 import app.SingBoxRouteRuleActionReject
+import app.SingBoxRouteRuleActionResolve
 import app.SingBoxRouteRuleActionRoute
 import app.SingBoxRouteRuleLogicalModeAnd
 import app.SingBoxRouteRuleLogicalModeOr
@@ -82,19 +67,13 @@ import engine.singbox.singBoxRuleMatcherValueError
 import app.selectableManagedOutbounds
 import engine.network.isCidrAddress
 import engine.singbox.config.APP_GLOBAL_SELECTOR
-import engine.singbox.config.validateSingBoxRuntimeConfiguration
 import engine.singbox.config.withoutInactiveFields
-import features.logs.FailureLogContext
-import features.logs.reportFailure
 import features.proxy.app.AppPackagePickerAction
 import features.resources.runtime.singBoxRuleSetFiles
 import features.settings.SettingsDropdownRow
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
+import features.singbox.tryCommitRuleConfiguration
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import app.R
-import sh.calvin.reorderable.ReorderableItem
 import ui.components.AsteriskInfoChip
 import ui.components.EditorPagePane
 import ui.components.EditorPageScaffold
@@ -107,21 +86,17 @@ import ui.components.RuleEditorSwitchCard
 import ui.components.RuleEditorTextField
 import ui.components.StringListEditor
 import ui.components.WarningConfirmDialog
-import ui.components.animateDraggedCardLift
-import ui.components.draggedCardLift
 import ui.components.localizedLabel
-import ui.components.rememberReorderPreview
+import ui.components.RuleManagementCard
+import ui.components.RuleManagementGrid
 import ui.components.reorderByIds
-import ui.components.longPressReorderDragHandle
 import ui.components.managedInboundChoices
-import ui.components.rememberAsteriskReorderableLazyGridState
 import ui.components.singBoxOptionLabel
 import ui.components.singBoxProtocolChoices
-import ui.components.verticalReorderScrollThresholdPadding
+import ui.components.singBoxProtocolLabel
 import ui.layout.pageContentPaddingWithCutout
 import ui.layout.pageListPadding
 import ui.theme.AsteriskMotion
-import ui.theme.AsteriskShapeTokens
 import ui.icons.AsteriskIcons as Icons
 
 @Composable
@@ -155,7 +130,9 @@ internal fun RoutingManagementPage(
         putAll(outboundLabels)
         putAll(inboundChoices)
         putAll(ruleSetChoices)
-        appState.dnsServers.forEach { server -> put(server.tag, server.remarks.ifBlank { server.tag }) }
+        appState.dnsServers.forEach { server ->
+            put(server.tag, server.remarks.ifBlank { dnsServerTypeLabel(server.type) })
+        }
     }
 
     fun validateAndCommitEnable(
@@ -167,34 +144,19 @@ internal fun RoutingManagementPage(
         pendingEnableRuleId = ruleId
         scope.launch {
             try {
-                val tags = candidateState.dnsServers.filter { it.type in DnsConfigurationServerTypes }
-                    .mapTo(mutableSetOf()) { it.tag }
-                require(candidateState.routeRules.first { it.id == ruleId }.hasValidDnsConfigurationMatchers(tags)) {
-                    "Invalid DNS configuration matcher reference"
-                }
-                withContext(Dispatchers.IO) {
-                    validateSingBoxRuntimeConfiguration(context, candidateState)
-                }
-                var committed = false
-                updateAppState { current ->
-                    if (current === baseState) {
-                        committed = true
-                        candidateState
-                    } else {
-                        current
+                val committed = tryCommitRuleConfiguration(
+                    context, baseState, candidateState, updateAppState,
+                    operation = "enable_route_rule",
+                ) {
+                    val tags = candidateState.dnsServers.filter { it.type in DnsConfigurationServerTypes }
+                        .mapTo(mutableSetOf()) { it.tag }
+                    val rule = candidateState.routeRules.first { it.id == ruleId }
+                    require(rule.hasValidDnsConfigurationMatchers(tags)) {
+                        "Invalid DNS configuration matcher reference"
                     }
+                    require(rule.hasValidResolveOptions(candidateState)) { "Invalid route resolve options" }
                 }
                 if (!committed) tipNotifier.show(enableFailedMessage)
-            } catch (error: Throwable) {
-                if (error is CancellationException) throw error
-                reportFailure(
-                    context = FailureLogContext(
-                        operation = "enable_route_rule",
-                        stage = "validate",
-                    ),
-                    error = error,
-                )
-                tipNotifier.show(enableFailedMessage)
             } finally {
                 if (pendingEnableRuleId == ruleId) pendingEnableRuleId = null
             }
@@ -206,7 +168,7 @@ internal fun RoutingManagementPage(
             AsteriskTopAppBar(
                 title = {
                     Column {
-                        Text(stringResource(R.string.routing_title))
+                        Text(stringResource(R.string.settings_routing_management))
                         val countMotion = AsteriskMotion.fastEffects<Float>()
                         AnimatedContent(
                             targetState = appState.routeRules.size,
@@ -294,33 +256,15 @@ internal fun RoutingManagementPage(
                     savingRouteSettings = true
                     scope.launch {
                         try {
-                            withContext(Dispatchers.IO) {
-                                validateSingBoxRuntimeConfiguration(context, candidateState)
-                            }
-                            var committed = false
-                            updateAppState { current ->
-                                if (current === baseState) {
-                                    committed = true
-                                    candidateState
-                                } else {
-                                    current
-                                }
-                            }
+                            val committed = tryCommitRuleConfiguration(
+                                context, baseState, candidateState, updateAppState,
+                                operation = "save_route_settings",
+                            )
                             if (committed) {
                                 editingRouteSettings = false
                             } else {
                                 tipNotifier.show(settingsSaveFailedMessage)
                             }
-                        } catch (error: Throwable) {
-                            if (error is CancellationException) throw error
-                            reportFailure(
-                                context = FailureLogContext(
-                                    operation = "save_route_settings",
-                                    stage = "validate",
-                                ),
-                                error = error,
-                            )
-                            tipNotifier.show(settingsSaveFailedMessage)
                         } finally {
                             savingRouteSettings = false
                         }
@@ -382,89 +326,47 @@ private fun RoutingRuleGrid(
     onEdit: (SingBoxRouteRuleState) -> Unit,
     onDelete: (SingBoxRouteRuleState) -> Unit,
 ) {
-    val preview = rememberReorderPreview(rules, SingBoxRouteRuleState::id) { ids ->
-        onReorder(ids)
-        true
-    }
-    val gridState = rememberLazyGridState()
-    val reorderableState = rememberAsteriskReorderableLazyGridState(
-        lazyGridState = gridState,
-        itemCount = rules.size,
-        indexOffset = 2,
-        scrollThresholdPadding = verticalReorderScrollThresholdPadding(contentPadding),
-        onMove = preview.onMove,
-    )
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(rememberRuleGridColumns(maxWidth, contentPadding)),
-            state = gridState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = contentPadding,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item(key = "route-settings", span = { GridItemSpan(maxLineSpan) }) {
-                RoutingSettingsEntryCard(onClick = onOpenRouteSettings)
-            }
-            item(key = "final-outbound", span = { GridItemSpan(maxLineSpan) }) {
-                RuleEditorChoiceCard(
-                    title = stringResource(R.string.routing_default_outbound),
-                    summary = stringResource(R.string.routing_default_outbound_summary),
-                    choices = outboundChoices,
-                    selectedValue = finalOutbound,
-                    missingLabel = { value ->
-                        app.visibleManagedReference(
-                            value = value,
-                            labels = outboundChoices.associate { choice ->
-                                choice.value to choice.label
-                            },
-                            unavailableLabel = unavailableLabel,
-                        )
-                    },
-                    onSelected = onFinalOutboundChange,
-                )
-            }
-            if (rules.isEmpty()) {
-                item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
-                    RoutingEmptyState()
-                }
-            } else {
-                items(
-                    items = preview.items,
-                    key = SingBoxRouteRuleState::id,
-                    contentType = { "route-rule" },
-                ) { rule ->
-                    ReorderableItem(
-                        state = reorderableState.reorderableState,
-                        key = rule.id,
-                        modifier = Modifier.fillMaxWidth(),
-                        animateItemModifier = Modifier.animateItem(),
-                    ) { isDragging ->
-                        RouteRuleCard(
-                            rule = rule,
-                            displayedEnabled = rule.enabled || pendingEnableRuleId == rule.id,
-                            enablePending = pendingEnableRuleId == rule.id,
-                            referenceLabels = referenceLabels,
-                            unavailableLabel = unavailableLabel,
-                            globalLabel = globalLabel,
-                            isDragging = isDragging,
-                            onEnabledChange = { enabled -> onEnabledChange(rule, enabled) },
-                            onEdit = { onEdit(rule) },
-                            onDelete = { onDelete(rule) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .longPressReorderDragHandle(
-                                    scope = this,
-                                    enabled = rules.size > 1,
-                                    state = reorderableState,
-                                    onDragStarted = preview.onDragStarted,
-                                    onDragStopped = preview.onDragStopped,
-                                ),
-                        )
-                    }
-                }
-            }
-        }
+    RuleManagementGrid(
+        rules = rules,
+        ruleId = SingBoxRouteRuleState::id,
+        contentPadding = contentPadding,
+        onReorder = onReorder,
+        settings = {
+            RoutingSettingsEntryCard(onClick = onOpenRouteSettings)
+        },
+        extraHeader = {
+            RuleEditorChoiceCard(
+                title = stringResource(R.string.routing_default_outbound),
+                summary = stringResource(R.string.routing_default_outbound_summary),
+                choices = outboundChoices,
+                selectedValue = finalOutbound,
+                missingLabel = { value ->
+                    app.visibleManagedReference(
+                        value = value,
+                        labels = outboundChoices.associate { choice ->
+                            choice.value to choice.label
+                        },
+                        unavailableLabel = unavailableLabel,
+                    )
+                },
+                onSelected = onFinalOutboundChange,
+            )
+        },
+        emptyState = { RoutingEmptyState() },
+    ) { rule, isDragging, dragHandle ->
+        RouteRuleCard(
+            rule = rule,
+            displayedEnabled = rule.enabled || pendingEnableRuleId == rule.id,
+            enablePending = pendingEnableRuleId == rule.id,
+            referenceLabels = referenceLabels,
+            unavailableLabel = unavailableLabel,
+            globalLabel = globalLabel,
+            isDragging = isDragging,
+            onEnabledChange = { enabled -> onEnabledChange(rule, enabled) },
+            onEdit = { onEdit(rule) },
+            onDelete = { onDelete(rule) },
+            modifier = dragHandle,
+        )
     }
 }
 
@@ -513,92 +415,45 @@ private fun RouteRuleCard(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var menuExpanded by remember { mutableStateOf(false) }
-    val containerColor by animateColorAsState(
-        targetValue = if (isDragging) {
-            MaterialTheme.colorScheme.surfaceContainerHigh
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
-        },
-        animationSpec = AsteriskMotion.effects(),
-        label = "routing-card-color",
-    )
-    val lift = animateDraggedCardLift(isDragging, label = "routing-card")
-    Card(
-        onClick = onEdit,
-        modifier = modifier
-            .heightIn(min = 120.dp)
-            .draggedCardLift(lift, cornerRadius = AsteriskShapeTokens.ListCardRadius)
-            .alpha(if (displayedEnabled) 1f else 0.68f),
-        shape = AsteriskShapeTokens.ListCard,
-        colors = CardDefaults.cardColors(containerColor = containerColor),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 120.dp)
-                .padding(start = 18.dp, top = 14.dp, bottom = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(
-                modifier = Modifier.weight(1f).padding(end = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Text(
-                    text = rule.remarks.takeIf(String::isNotBlank)
-                        ?: stringResource(R.string.routing_unnamed_rule),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = if (rule.action == SingBoxRouteRuleActionReject) {
-                        stringResource(R.string.routing_action_reject)
-                    } else {
-                        routeRuleOutboundLabel(
-                            rule = rule,
-                            labels = referenceLabels,
-                            unavailableLabel = unavailableLabel,
-                            globalLabel = globalLabel,
-                        )
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    rule.routeRuleCardMatches().forEach { match ->
-                        AsteriskInfoChip(
-                            text = routeRuleMatchChipLabel(
-                                match = match,
-                                referenceLabels = referenceLabels,
-                                unavailableLabel = unavailableLabel,
-                            ),
-                            emphasized = rule.invert,
-                        )
-                    }
+    RuleManagementCard(
+        title = rule.remarks.ifBlank { stringResource(R.string.routing_unnamed_rule) },
+        summary = when (rule.action) {
+            SingBoxRouteRuleActionReject -> stringResource(R.string.routing_action_reject)
+            SingBoxRouteRuleActionResolve -> {
+                val label = stringResource(R.string.routing_action_resolve)
+                val server = rule.resolveOptions.server
+                if (server.isBlank()) label else {
+                    stringResource(
+                        R.string.settings_dns_summary_pair,
+                        label,
+                        app.visibleManagedReference(server, referenceLabels, unavailableLabel),
+                    )
                 }
             }
-            Switch(
-                checked = displayedEnabled,
-                onCheckedChange = if (enablePending) null else onEnabledChange,
+            else -> routeRuleOutboundLabel(
+                rule = rule,
+                labels = referenceLabels,
+                unavailableLabel = unavailableLabel,
+                globalLabel = globalLabel,
             )
-            Box {
-                IconButton(onClick = { menuExpanded = true }) {
-                    Icon(Icons.Rounded.MoreVert, stringResource(R.string.common_more))
-                }
-                EditDeleteDropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false },
-                    onEdit = onEdit,
-                    onDelete = onDelete,
-                )
-            }
+        },
+        displayedEnabled = displayedEnabled,
+        enablePending = enablePending,
+        isDragging = isDragging,
+        onEnabledChange = onEnabledChange,
+        onEdit = onEdit,
+        onDelete = onDelete,
+        modifier = modifier,
+    ) {
+        rule.routeRuleCardMatches().forEach { match ->
+            AsteriskInfoChip(
+                text = routeRuleMatchChipLabel(
+                    match = match,
+                    referenceLabels = referenceLabels,
+                    unavailableLabel = unavailableLabel,
+                ),
+                emphasized = rule.invert,
+            )
         }
     }
 }
@@ -659,6 +514,7 @@ internal fun RouteRuleEditorScaffold(
         },
         saving = saving,
         saveEnabled = draft != null &&
+            (nested || draft?.hasValidResolveOptions(appState) == true) &&
             draft?.hasValidDnsConfigurationMatchers(configurationTags) == true &&
             draft?.hasValidAdditionalRouteMatchers(preferredByChoices.map { it.first }.toSet()) == true &&
             (draft?.type == SingBoxRouteRuleTypeLogical || activePendingDnsMatchers.values.none { it }),
@@ -677,7 +533,7 @@ internal fun RouteRuleEditorScaffold(
                 ),
                 contentAlignment = Alignment.TopStart,
                 label = "routing-rule-type-fields",
-            ) { (visibleType, visibleGeneration) ->
+            ) { [visibleType, visibleGeneration] ->
                 val pendingDnsMatchers =
                     if (visibleType == current.type && visibleGeneration == typeGeneration) {
                         activePendingDnsMatchers
@@ -701,7 +557,7 @@ internal fun RouteRuleEditorScaffold(
                             if (nested) {
                                 R.string.routing_condition_name
                             } else {
-                                R.string.routing_rule_remarks
+                                R.string.common_remarks
                             },
                         ),
                         errorText = null,
@@ -741,21 +597,12 @@ internal fun RouteRuleEditorScaffold(
                             title = stringResource(R.string.routing_action),
                             summary = "",
                             choices = listOf(
-                                RuleEditorChoice(
-                                    SingBoxRouteRuleActionRoute,
-                                    singBoxOptionLabel(
-                                        stringResource(R.string.routing_action_route),
-                                        SingBoxRouteRuleActionRoute,
-                                    ),
-                                ),
-                                RuleEditorChoice(
-                                    SingBoxRouteRuleActionReject,
-                                    singBoxOptionLabel(
-                                        stringResource(R.string.routing_action_reject),
-                                        SingBoxRouteRuleActionReject,
-                                    ),
-                                ),
-                            ),
+                                SingBoxRouteRuleActionRoute to R.string.routing_action_route,
+                                SingBoxRouteRuleActionResolve to R.string.routing_action_resolve,
+                                SingBoxRouteRuleActionReject to R.string.routing_action_reject,
+                            ).map { [value, label] ->
+                                RuleEditorChoice(value, singBoxOptionLabel(stringResource(label), value))
+                            },
                             selectedValue = current.action,
                             onSelected = { value ->
                                 draft = current.copy(action = value).withoutInactiveFields()
@@ -796,6 +643,10 @@ internal fun RouteRuleEditorScaffold(
                                             )
                                         },
                                     )
+                                } else if (visibleAction == SingBoxRouteRuleActionResolve) {
+                                    RouteResolveFields(appState, current.resolveOptions) { options ->
+                                        draft = current.copy(resolveOptions = options)
+                                    }
                                 } else {
                                     RuleEditorChoiceCard(
                                         title = stringResource(R.string.routing_reject_method),
@@ -1351,6 +1202,60 @@ internal fun RouteRuleEditorScaffold(
 }
 
 @Composable
+private fun RouteResolveFields(
+    appState: AppState,
+    options: SingBoxRouteResolveOptions,
+    onChange: (SingBoxRouteResolveOptions) -> Unit,
+) {
+    val default = RuleEditorChoice("", stringResource(R.string.common_default))
+    val unavailable = stringResource(R.string.common_unavailable)
+    RuleEditorChoiceCard(
+        title = stringResource(R.string.settings_dns_domain_resolver),
+        summary = stringResource(R.string.routing_resolve_summary),
+        choices = listOf(default) + appState.dnsServers.map { server ->
+            RuleEditorChoice(server.tag, server.remarks.ifBlank { dnsServerTypeLabel(server.type) })
+        },
+        selectedValue = options.server,
+        onSelected = { onChange(options.copy(server = it)) },
+        missingLabel = { unavailable },
+    )
+    RuleEditorChoiceCard(
+        title = stringResource(R.string.routing_resolve_strategy),
+        summary = "",
+        choices = listOf(default) + listOf(
+            "prefer_ipv4" to R.string.routing_resolve_prefer_ipv4,
+            "prefer_ipv6" to R.string.routing_resolve_prefer_ipv6,
+            "ipv4_only" to R.string.routing_resolve_ipv4_only,
+            "ipv6_only" to R.string.routing_resolve_ipv6_only,
+        ).map { [value, label] ->
+            RuleEditorChoice(value, singBoxOptionLabel(stringResource(label), value))
+        },
+        selectedValue = options.strategy,
+        onSelected = { onChange(options.copy(strategy = it)) },
+    )
+    RuleEditorSwitchCard(
+        title = singBoxOptionLabel(stringResource(R.string.routing_resolve_route_only), "route_only"),
+        checked = options.routeOnly,
+        onCheckedChange = { onChange(options.copy(routeOnly = it)) },
+    )
+    RuleEditorSwitchCard(
+        title = stringResource(R.string.settings_dns_disable_cache),
+        checked = options.disableCache,
+        onCheckedChange = { onChange(options.copy(disableCache = it)) },
+    )
+    RuleEditorTextField(
+        value = options.timeout,
+        onValueChange = { onChange(options.copy(timeout = it)) },
+        label = stringResource(R.string.settings_dns_rule_timeout),
+        errorText = if (!options.hasValidTimeout()) {
+            stringResource(R.string.settings_dns_duration_invalid)
+        } else {
+            null
+        },
+    )
+}
+
+@Composable
 private fun RouteLogicalChildrenCard(
     rules: List<SingBoxRouteRuleState>,
     onAdd: () -> Unit,
@@ -1405,7 +1310,6 @@ private fun RouteStringList(
         values = values,
         description = description,
         onValuesChange = onChange,
-        emptyText = stringResource(R.string.routing_list_empty),
         validateInput = validate,
         onPendingChange = onPendingChange,
         horizontalPadding = 0.dp,
@@ -1477,7 +1381,7 @@ private fun routeRuleMatchValueLabel(
     "rule_set",
     "preferred_by",
     -> app.visibleManagedReference(value, referenceLabels, unavailableLabel)
-    "protocol" -> singBoxProtocolChoices().toMap()[value] ?: value
+    "protocol" -> singBoxOptionLabel(singBoxProtocolLabel(value), value)
     "ip_version" -> singBoxOptionLabel(
         stringResource(
             if (value == "4") R.string.common_ipv4 else R.string.common_ipv6,

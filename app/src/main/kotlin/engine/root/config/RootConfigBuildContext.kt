@@ -6,12 +6,12 @@ package engine.root.config
 import android.content.ComponentName
 import android.content.Context
 import app.AppState
+import app.modes.supportsAppListEnhancement
+import app.modes.supportsRootDeepSleep
 import app.effectiveFakeIpEnabled
-import app.effectiveLocalDnsEnabled
 import engine.network.normalizedFakeIpIpv4Pool
 import engine.network.toPortOrNull
 import engine.proxy.ProxyEngineStartRequest
-import engine.proxy.flowMetadataOptions
 import engine.singbox.config.SingBoxConfigCompiler
 import engine.singbox.plugin.buildPluginEnvelope
 import engine.singbox.prepareSingBoxCoreLogPaths
@@ -25,13 +25,11 @@ internal class RootConfigBuildContext(
     val appState: AppState,
     val resourceFilePaths: SingBoxResourceFilePaths,
 ) {
-    val bridgeOptions by lazy {
-        androidContext.flowMetadataOptions()
-    }
+    private val compiled by lazy { SingBoxConfigCompiler.compileForRuntime(androidContext, appState) }
+    val bridgeOptions get() = checkNotNull(compiled.flowMetadata)
 
     fun buildRootStartConfig(): RootStartConfig {
         // ROOT plugins cannot protect sockets: they dial a loopback mapping inbound.
-        val compiled = SingBoxConfigCompiler.compileForRuntime(androidContext, appState)
         val pluginOptions = androidContext.buildPluginEnvelope(compiled.pluginPlans, compiled.pluginTarget)
         return appState.toRootStartConfig(
             runtimeEventReceiver = ComponentName(androidContext, QuickSettingsTileRefreshReceiver::class.java)
@@ -80,12 +78,13 @@ private fun AppState.toRootStartConfig(
         directCidrIpv6Path = resourceFilePaths.directCidrIpv6Path,
         enableIpv6 = enableIpv6,
         enableRootIpv6Disabler = enableRootIpv6Disabler,
-        enableAppListEnhancement = enableAppListEnhancement,
-        enableLocalDns = effectiveLocalDnsEnabled,
+        enableAppListEnhancement = enableAppListEnhancement && runMode.supportsAppListEnhancement(),
+        enableLocalDns = enableLocalDns,
         enableFakeIp = effectiveFakeIpEnabled,
         fakeIpIpv4Pool = rootFakeIpIpv4Pool(),
         enableBoot = enableRootBootScript,
         serviceControl = serviceControl,
+        deepSleep = enableRootDeepSleep && runMode.supportsRootDeepSleep(),
         runtimeEventReceiver = runtimeEventReceiver,
     )
 }

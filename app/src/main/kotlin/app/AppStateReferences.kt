@@ -204,8 +204,8 @@ internal fun selectableGroupLandingOutbounds(state: AppState, groupId: Int? = nu
     return ManagedOutboundReferenceIndex(resolved).groupLandingChoices(resolved, groupId)
 }
 
-internal fun AppState.withCanonicalManagedTagReferences(): AppState {
-    val tagsByIdentity = currentManagedTagsByIdentity()
+internal fun AppState.withCanonicalManagedTagReferences(rootInboundTag: String = APP_ROOT_INBOUND): AppState {
+    val tagsByIdentity = currentManagedTagsByIdentity(rootInboundTag)
     val resolve: (String) -> String = { value ->
         val identity = managedTagIdentityOrNull(value)
         val landingSource = identity?.takeIf { it.kind == ManagedTagKind.OUTBOUND_GROUP_LANDING }
@@ -216,24 +216,29 @@ internal fun AppState.withCanonicalManagedTagReferences(): AppState {
             identity?.let(tagsByIdentity::get) ?: value
         }
     }
-    val canonical = copy(
+    return mapManagedTagReferences(resolve)
+}
+
+internal fun AppState.withReplacedManagedTag(
+    previousTag: String,
+    replacementTag: String,
+): AppState {
+    if (previousTag == replacementTag) return this
+    return mapManagedTagReferences { value ->
+        if (value == previousTag) replacementTag else value
+    }
+}
+
+private fun AppState.mapManagedTagReferences(resolve: (String) -> String): AppState {
+    val replaced = copy(
         outboundGroups = outboundGroups.map { group ->
             group.copy(detour = resolve(group.detour), landing = resolve(group.landing))
         },
-        outbounds = outbounds.map { outbound ->
-            outbound.withCanonicalManagedReferences(resolve)
-        },
-        endpoints = endpoints.map { endpoint ->
-            endpoint.withCanonicalManagedReferences(resolve)
-        },
-        selectors = selectors.map { selector ->
-            selector.copy(
-                outbounds = selector.outbounds.map(resolve),
-                default = resolve(selector.default),
-            )
-        },
+        outbounds = outbounds.map { outbound -> outbound.withCanonicalManagedReferences(resolve) },
+        endpoints = endpoints.map { endpoint -> endpoint.withCanonicalManagedReferences(resolve) },
+        selectors = selectors.map { it.withCanonicalManagedReferences(resolve) },
         selectorSelections = buildMap {
-            this@withCanonicalManagedTagReferences.selectorSelections.forEach { [selector, target] ->
+            this@mapManagedTagReferences.selectorSelections.forEach { [selector, target] ->
                 put(resolve(selector), resolve(target))
             }
         },
@@ -252,50 +257,20 @@ internal fun AppState.withCanonicalManagedTagReferences(): AppState {
         },
         dnsRules = dnsRules.map { rule -> rule.withCanonicalManagedReferences(resolve) },
     )
-    return if (canonical == this) this else canonical
-}
-
-internal fun AppState.withReplacedManagedTag(
-    previousTag: String,
-    replacementTag: String,
-): AppState {
-    if (previousTag == replacementTag) return this
-    val resolve: (String) -> String = { value ->
-        if (value == previousTag) replacementTag else value
-    }
-    val replaced = copy(
-        outboundGroups = outboundGroups.map { group ->
-            group.copy(detour = resolve(group.detour), landing = resolve(group.landing))
-        },
-        outbounds = outbounds.map { outbound -> outbound.withCanonicalManagedReferences(resolve) },
-        endpoints = endpoints.map { endpoint -> endpoint.withCanonicalManagedReferences(resolve) },
-        selectors = selectors.map { selector ->
-            selector.copy(
-                outbounds = selector.outbounds.map(resolve),
-                default = resolve(selector.default),
-            )
-        },
-        selectorSelections = selectorSelections.mapKeys { entry -> resolve(entry.key) }
-            .mapValues { entry -> resolve(entry.value) },
-        routeFinal = resolve(routeFinal),
-        tunBypassRuleSetTags = tunBypassRuleSetTags.map(resolve),
-        routeRules = routeRules.map { rule -> rule.withCanonicalManagedReferences(resolve) },
-        dnsFinal = resolve(dnsFinal),
-        routeDefaultDomainResolver = resolve(routeDefaultDomainResolver),
-        dnsServers = dnsServers.map { server ->
-            server.copy(
-                endpoint = resolve(server.endpoint),
-                detour = resolve(server.detour),
-                domainResolver = resolve(server.domainResolver),
-                servers = server.servers.map(resolve),
-            )
-        },
-        dnsRules = dnsRules.map { rule -> rule.withCanonicalManagedReferences(resolve) },
-    )
     return if (replaced == this) this else replaced
 }
 
-internal fun AppState.currentManagedTagsByIdentity(): Map<ManagedTagIdentity, String> = buildMap {
+private fun SingBoxSelectorState.withCanonicalManagedReferences(resolve: (String) -> String) = copy(
+    outbounds = outbounds.map { reference ->
+        val tag = reference.selectorMemberTag()
+        if (tag == reference) resolve(tag) else groupSelectorReference(resolve(tag))
+    },
+    default = resolve(default),
+)
+
+internal fun AppState.currentManagedTagsByIdentity(
+    rootInboundTag: String = APP_ROOT_INBOUND,
+): Map<ManagedTagIdentity, String> = buildMap {
     fun add(tag: String) {
         managedTagIdentityOrNull(tag)?.let { identity -> put(identity, tag) }
     }
@@ -303,7 +278,7 @@ internal fun AppState.currentManagedTagsByIdentity(): Map<ManagedTagIdentity, St
     add(APP_GLOBAL_SELECTOR)
     add(APP_LOCAL_INBOUND)
     add(APP_TUN_INBOUND)
-    add(APP_ROOT_INBOUND)
+    put(ManagedTagIdentity(ManagedTagKind.ROOT_INBOUND), rootInboundTag)
     add(ManagedApiServiceTag)
     add(ManagedFakeIpDnsTag)
     outboundGroups.forEach { group ->
@@ -331,6 +306,7 @@ internal fun SingBoxRouteRuleState.withCanonicalManagedReferences(
     dnsServerAddress = mapDnsConfigurationTags(dnsServerAddress, resolve),
     dnsSearchDomain = mapDnsConfigurationTags(dnsSearchDomain, resolve),
     outbound = resolve(outbound),
+    resolveOptions = resolveOptions.copy(server = resolve(resolveOptions.server)),
 )
 
 internal fun SingBoxDnsRuleState.withCanonicalManagedReferences(
@@ -718,7 +694,15 @@ internal fun AppState.withPrunedDnsServerReferences(): AppState {
     val configurationTags = dnsServers.filter { it.type in DnsConfigurationServerTypes }
         .mapTo(mutableSetOf(), SingBoxDnsServerState::tag)
     return copy(
-        routeRules = routeRules.map { it.disableUnavailableDnsConfigurationReferences(configurationTags) },
+        routeRules = routeRules.map { rule ->
+            val server = rule.resolveOptions.server
+            val updated = rule.disableUnavailableDnsConfigurationReferences(configurationTags)
+            if (rule.action == SingBoxRouteRuleActionResolve && server.isNotBlank() && server !in availableTags) {
+                updated.copy(enabled = false)
+            } else {
+                updated
+            }
+        },
         routeDefaultDomainResolver = routeDefaultDomainResolver
             .takeIf { tag -> tag.isBlank() || tag in availableTags }
             .orEmpty(),
@@ -1096,11 +1080,14 @@ private class ManagedOutboundReferenceIndex(state: AppState) {
         APP_DIRECT_OUTBOUND -> emptyList()
         APP_GLOBAL_SELECTOR -> globalDependencies
         in selectorsByTag -> selectorsByTag.getValue(tag).value.let { selector ->
-            if (selector.nodeNameRegex.isBlank()) selector.outbounds else emptyList()
+            if (selector.nodeNameRegex.isBlank()) selector.outbounds.map(String::selectorMemberTag) else emptyList()
         }
-        in groupsByTag -> outboundsByGroup[groupsByTag.getValue(tag).value.id]
-            .orEmpty()
-            .map(IndexedOutbound::tag)
+        in groupsByTag -> groupsByTag.getValue(tag).value.let { group ->
+            buildList {
+                outboundsByGroup[group.id].orEmpty().mapTo(this, IndexedOutbound::tag)
+                if (group.landing.isNotBlank()) add(group.landing)
+            }
+        }
         else -> {
             val managedOutbound = outboundsByTag[tag]
             val managedJson = managedOutbound?.json ?: endpointsByTag[tag]?.json

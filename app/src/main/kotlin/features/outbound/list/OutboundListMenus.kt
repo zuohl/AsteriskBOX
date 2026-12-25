@@ -15,7 +15,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,7 +26,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -41,6 +39,7 @@ import app.modes.OutboundListSortLatency
 import app.modes.OutboundListSortName
 import app.modes.OutboundListSortType
 import ui.components.AsteriskDropdownMenuItem
+import ui.components.AsteriskOverflowMenuButton
 import ui.theme.AsteriskMotion
 import ui.icons.AsteriskIcons as Icons
 
@@ -81,7 +80,7 @@ internal fun OutboundOptionsMenu(
     )
     val sortLabel = stringResource(
         when (sort) {
-            OutboundListSortName -> R.string.outbound_sort_remarks
+            OutboundListSortName -> R.string.common_remarks
             OutboundListSortLatency -> R.string.outbound_sort_latency
             OutboundListSortType -> R.string.outbound_sort_type
             else -> R.string.outbound_sort_original
@@ -91,9 +90,10 @@ internal fun OutboundOptionsMenu(
     val menuSizeMotion = AsteriskMotion.fastSpatial<IntSize>()
     val menuEffectsMotion = AsteriskMotion.fastEffects<Float>()
     Box {
-        IconButton(onClick = { expanded = true }) {
-            Icon(Icons.Rounded.MoreVert, stringResource(R.string.outbound_options))
-        }
+        AsteriskOverflowMenuButton(
+            onClick = { expanded = true },
+            contentDescription = stringResource(R.string.outbound_options),
+        )
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = dismissMenu,
@@ -249,7 +249,7 @@ internal fun OutboundOptionsMenu(
                                     R.string.outbound_option_layout_multiple,
                                     Icons.Rounded.GridView,
                                 ),
-                            ).forEach { (value, label, _) ->
+                            ).forEach { [value, label, _] ->
                                 AsteriskDropdownMenuItem(
                                     text = stringResource(label),
                                     selected = layout == value,
@@ -278,7 +278,7 @@ internal fun OutboundOptionsMenu(
                                 ),
                                 Triple(
                                     OutboundListSortName,
-                                    R.string.outbound_sort_remarks,
+                                    R.string.common_remarks,
                                     Icons.Rounded.SortByAlpha,
                                 ),
                                 Triple(
@@ -291,7 +291,7 @@ internal fun OutboundOptionsMenu(
                                     R.string.outbound_sort_type,
                                     Icons.Rounded.Tune,
                                 ),
-                            ).forEach { (value, label, _) ->
+                            ).forEach { [value, label, _] ->
                                 AsteriskDropdownMenuItem(
                                     text = stringResource(label),
                                     selected = sort == value,

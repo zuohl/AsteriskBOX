@@ -24,9 +24,11 @@ import app.modes.ProxyAppListModeGlobal
 import app.modes.ProxyAppListModeWhitelist
 import androidx.core.app.NotificationCompat
 import engine.proxy.LocalProxyLoopbackAddress
+import engine.hevtun.writeConfigFile
 import engine.vpn.hevtun.HevTunRuntime
 import features.boot.VpnResumeReceiver
 import features.logs.AndroidAppLogger
+import features.singbox.ProxySelectionActivity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,7 +36,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import system.AndroidLauncherIcon
 import system.getInstalledApplicationsCompat
 import utils.toTrimmedNonEmptyDistinctList
 import java.io.Closeable
@@ -45,6 +46,7 @@ import java.util.concurrent.TimeUnit
 @SuppressLint("VpnServicePolicy")
 class AsteriskVpnService : VpnService() {
     private var tunFileDescriptor: ParcelFileDescriptor? = null
+    @Volatile
     private var hevTunRuntime: HevTunRuntime? = null
     private val serviceJob = SupervisorJob()
     private val serviceScope = CoroutineScope(serviceJob + Dispatchers.IO)
@@ -70,6 +72,7 @@ class AsteriskVpnService : VpnService() {
      */
     private var latestStartId = 0
     private var latestLifecycleStartId = 0
+    @Volatile
     private var session: Closeable? = null
     private val libboxPlatform by lazy {
         AndroidLibboxPlatformInterface(this)
@@ -234,7 +237,7 @@ class AsteriskVpnService : VpnService() {
                 PendingIntent.getActivity(
                     this,
                     0,
-                    AndroidLauncherIcon.launchIntent(this),
+                    ProxySelectionActivity.launchIntent(this),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
                 ),
             )
@@ -328,22 +331,17 @@ class AsteriskVpnService : VpnService() {
         session = runCatching { VpnSession.open(this, config.localProxyOptions) }.getOrElse { error ->
             throw IllegalStateException(getString(R.string.error_vpn_session_unavailable), error)
         }
-        try {
-            val hevConfig = config.hevSocks5TunnelConfig
-            if (hevConfig == null) {
-                libboxRuntime.start(config)
-            } else {
-                val tunDescriptor = establishTun(config)
-                tunFileDescriptor = tunDescriptor
-                val tunFd = tunFileDescriptor?.fd ?: error(getString(R.string.error_vpn_tun_fd_unavailable))
-                libboxRuntime.start(config)
-                val runtime = hevTunRuntime ?: HevTunRuntime().also { hevTunRuntime = it }
-                runtime.start(hevConfig, tunFd)
-                AndroidAppLogger.info(LogTag, "Started Hev TUN with VPN file descriptor")
-            }
-        } catch (error: Throwable) {
-            stopVpn()
-            throw error
+        val hevConfig = config.hevSocks5TunnelConfig
+        if (hevConfig == null) {
+            libboxRuntime.start(config)
+        } else {
+            val tunDescriptor = establishTun(config)
+            tunFileDescriptor = tunDescriptor
+            val tunFd = tunFileDescriptor?.fd ?: error(getString(R.string.error_vpn_tun_fd_unavailable))
+            libboxRuntime.start(config)
+            hevConfig.writeConfigFile(config.mtu, config.ipv4Address, config.ipv6Address)
+            hevTunRuntime = HevTunRuntime().apply { start(hevConfig.configPath, tunFd) }
+            AndroidAppLogger.info(LogTag, "Started Hev TUN with VPN file descriptor")
         }
         running = true
     }
@@ -452,7 +450,9 @@ class AsteriskVpnService : VpnService() {
     }
 
     private fun stopVpn(removeForeground: Boolean = true) {
-        stopNativeRuntimesBounded()
+        // The session is acquired before native startup, including starts that fail partway.
+        if (session != null) stopNativeRuntimesBounded()
+        hevTunRuntime = null
         runCatching {
             tunFileDescriptor?.close()
         }.onFailure { error ->
@@ -467,11 +467,11 @@ class AsteriskVpnService : VpnService() {
 
     private fun stopNativeRuntimesBounded() {
         val tasks = buildList {
-            add("Hev TUN" to { hevTunRuntime?.stop() })
+            hevTunRuntime?.let { runtime -> add("Hev TUN" to { runtime.stop() }) }
             add("sing-box" to { libboxRuntime.stop() })
         }
         val completion = CountDownLatch(tasks.size)
-        val threads = tasks.map { (name, action) ->
+        val threads = tasks.map { [name, action] ->
             Thread({
                 runCatching {
                     action()

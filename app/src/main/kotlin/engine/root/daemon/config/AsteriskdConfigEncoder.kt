@@ -20,7 +20,7 @@ internal object AsteriskdConfigEncoder {
 }
 
 private fun AsteriskdConfig.toJsonObject(): JsonObject = buildJsonObject {
-    put("schemaVersion", 7)
+    put("schemaVersion", 8)
     put("owner", owner.wireValue)
     put("coreType", coreType.wireValue)
     put("coreExecutablePath", coreExecutablePath)
@@ -34,6 +34,7 @@ private fun AsteriskdConfig.toJsonObject(): JsonObject = buildJsonObject {
     put("matcher", matcher?.toJsonObject() ?: JsonNull)
     put("helper", helper?.toJsonObject() ?: JsonNull)
     put("serviceControl", serviceControl.toJsonObject())
+    if (deepSleep) put("deepSleep", true)
     put("dnsEnhancement", dnsEnhancement?.let { enhancement ->
         buildJsonObject {
             put("required", enhancement.required)
@@ -109,6 +110,7 @@ private fun AsteriskdAppPolicy.toJsonObject(): JsonObject = buildJsonObject {
 private fun AsteriskdModeOptions.toJsonObject(): JsonObject = buildJsonObject {
     put("transparentPort", transparentPort?.let(::JsonPrimitive) ?: JsonNull)
     put("tunnelName", tunnelName?.let(::JsonPrimitive) ?: JsonNull)
+    put("commandApiPort", commandApiPort?.let(::JsonPrimitive) ?: JsonNull)
 }
 
 private fun AsteriskdMatcher.toJsonObject(): JsonObject = buildJsonObject {
@@ -121,7 +123,7 @@ private fun AsteriskdHelper.toJsonObject(): JsonObject = when (this) {
         put("executablePath", executablePath)
         put("socksHost", socksHost)
         put("socksPort", socksPort)
-        if (flowMetadataToken.isNotEmpty()) put("flowMetadataToken", flowMetadataToken)
+        put("flowMetadataToken", flowMetadataToken)
         put("tunnelName", tunnelName)
         put("mtu", mtu)
         put("ipv4Address", ipv4Address)
@@ -138,7 +140,7 @@ private fun AsteriskdHelper.toJsonObject(): JsonObject = when (this) {
         put("bridgePort", bridgePort)
         put("socksHost", socksHost)
         put("socksPort", socksPort)
-        if (flowMetadataToken.isNotEmpty()) put("flowMetadataToken", flowMetadataToken)
+        put("flowMetadataToken", flowMetadataToken)
         put("workerCount", workerCount)
         put("tcpBufferSize", tcpBufferSize)
         put("maxTcpSessions", maxTcpSessions)

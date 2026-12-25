@@ -28,15 +28,10 @@ import app.managedRuleSetChoices
 import app.nextAvailableRouteRuleId
 import app.navigation.Route
 import engine.singbox.config.APP_GLOBAL_SELECTOR
-import engine.singbox.config.validateSingBoxRuntimeConfiguration
-import features.logs.FailureLogContext
-import features.logs.reportFailure
 import features.resources.runtime.singBoxRuleSetFiles
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
+import features.singbox.tryCommitRuleConfiguration
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import app.R
 import ui.components.EditorPagePane
@@ -143,33 +138,15 @@ internal fun RouteRuleEditorPage(
         saving = true
         scope.launch {
             try {
-                withContext(Dispatchers.IO) {
-                    validateSingBoxRuntimeConfiguration(context, candidateState)
-                }
-                var committed = false
-                updateAppState { current ->
-                    if (current === baseState) {
-                        committed = true
-                        candidateState
-                    } else {
-                        current
-                    }
-                }
+                val committed = tryCommitRuleConfiguration(
+                    context, baseState, candidateState, updateAppState,
+                    operation = "save_route_rule",
+                )
                 if (committed) {
                     navigator.pop()
                 } else {
                     tipNotifier.show(saveFailedMessage)
                 }
-            } catch (error: Throwable) {
-                if (error is CancellationException) throw error
-                reportFailure(
-                    context = FailureLogContext(
-                        operation = "save_route_rule",
-                        stage = "validate",
-                    ),
-                    error = error,
-                )
-                tipNotifier.show(saveFailedMessage)
             } finally {
                 saving = false
             }
@@ -190,7 +167,7 @@ internal fun RouteRuleEditorPage(
         onEditChild = ::editChild,
         nested = nested,
         editorPane = if (nested) null else EditorPagePane(
-            title = stringResource(R.string.routing_title),
+            title = stringResource(R.string.settings_routing_management),
             entries = appState.routeRules.mapIndexed { index, rule ->
                 EditorListItem(rule.id, rule.remarks.ifBlank { "$unnamedRule ${index + 1}" })
             },

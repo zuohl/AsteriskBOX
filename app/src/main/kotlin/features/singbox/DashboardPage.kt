@@ -107,7 +107,6 @@ import engine.singbox.runtime.SingBoxTrafficState
 import engine.singbox.runtime.canStartProxyDelayTest
 import engine.singbox.runtime.allDelayTestingBaselines
 import features.home.HomeControllerState
-import features.home.HomeModeRuntimeAction
 import features.home.HomeMonitoringOverviewState
 import features.home.HomeNetworkActivityState
 import features.home.HomeServiceOperation
@@ -116,8 +115,6 @@ import features.home.HomeNetworkSampleLimit
 import features.home.HomeServiceStatus
 import features.home.HomeUnavailableValue
 import features.home.buildHomeControllerState
-import features.home.buildHomeModeChange
-import features.home.buildHomeModeOperationState
 import features.home.buildHomeMonitoringOverviewState
 import features.home.buildHomeNetworkActivityState
 import ui.charts.buildNetworkActivityLineBands
@@ -128,6 +125,7 @@ import features.monitoring.ObserveMonitoring
 import features.monitoring.resource.ProcessStatsSourceKind
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.launch
@@ -192,7 +190,6 @@ fun SingBoxDashboardPage(
         services.monitoring.state
             .map(::buildHomeMonitoringOverviewState)
             .distinctUntilChanged()
-            .sample(HomeUiSampleIntervalMillis.milliseconds)
     }.collectAsState(initial = services.homeMonitoringOverviewSnapshot())
     val navigator = LocalNavigator.current
     val isWideScreen = LocalIsWideScreen.current
@@ -220,40 +217,22 @@ fun SingBoxDashboardPage(
     fun changeMode(mode: Int) {
         if (serviceControl.busy) return
         val stateSnapshot = latestAppState.value
-        val modeChange = buildHomeModeChange(
-            appState = stateSnapshot,
-            currentMode = stateSnapshot.singBoxMode,
-            requestedMode = mode,
-        ) ?: return
         val previousMode = stateSnapshot.singBoxMode
-        if (modeChange.persistSelection) {
-            updateAppState { state -> state.copy(singBoxMode = mode) }
-        }
-        if (modeChange.runtimeAction != HomeModeRuntimeAction.None) {
-            val operationState = buildHomeModeOperationState(modeChange.runtimeAction)
-            serviceControl.modeOperationInProgress = operationState.modeOperationInProgress
-            services.appScope.launch {
-                try {
-                    val failure = when (modeChange.runtimeAction) {
-                        HomeModeRuntimeAction.None -> null
-                        HomeModeRuntimeAction.PatchRuntime ->
-                            services.singBoxRuntime.patchMode(modeChange.runtimeAppState).exceptionOrNull()
+        if (mode == previousMode) return
+        updateAppState { it.copy(singBoxMode = mode) }
+        if (!stateSnapshot.proxyRunning) return
+
+        serviceControl.modeOperationInProgress = true
+        services.appScope.launch {
+            try {
+                services.singBoxRuntime.patchMode(stateSnapshot.copy(singBoxMode = mode)).onFailure { error ->
+                    updateAppState { state ->
+                        if (state.singBoxMode == mode) state.copy(singBoxMode = previousMode) else state
                     }
-                    failure?.let { error ->
-                        if (modeChange.persistSelection) {
-                            updateAppState { state ->
-                                if (state.singBoxMode == mode) {
-                                    state.copy(singBoxMode = previousMode)
-                                } else {
-                                    state
-                                }
-                            }
-                        }
-                        services.tipNotifier.showError(error, modeFailedMessage)
-                    }
-                } finally {
-                    serviceControl.modeOperationInProgress = false
+                    services.tipNotifier.showError(error, modeFailedMessage)
                 }
+            } finally {
+                serviceControl.modeOperationInProgress = false
             }
         }
     }
@@ -323,11 +302,11 @@ fun SingBoxDashboardPage(
                 // Equal row weights use the tallest card's intrinsic height for all four cards.
                 Column(
                     modifier = HomeContentModifier.height(IntrinsicSize.Max),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         MonitoringEntryCard(
                             title = stringResource(R.string.home_monitor_resource),
@@ -366,7 +345,7 @@ fun SingBoxDashboardPage(
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth().weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         MonitoringEntryCard(
                             title = stringResource(R.string.home_monitor_traffic),
@@ -420,7 +399,7 @@ fun SingBoxDashboardPage(
                             onClick = { navigator.push(AppRoute.NetworkMonitor) },
                             modifier = Modifier.weight(1f),
                         ) {
-                            val (ipv4, ipv6) = homeNetworkValues(monitoringOverviewState)
+                            val [ipv4, ipv6] = homeNetworkValues(monitoringOverviewState)
                             TileStackedMetric(label = stringResource(R.string.common_ipv4), value = ipv4)
                             Spacer(Modifier.height(2.dp))
                             TileStackedMetric(label = stringResource(R.string.common_ipv6), value = ipv6)
@@ -578,9 +557,8 @@ private fun SingBoxRuntimeState.toHomeNodeRuntime() = HomeNodeRuntime(
 
 /**
  * Current node: caption + alias, no surface of its own, opening the proxy tab. Kept apart from the
- * hero so a proxy snapshot or a delay test recomposes only this row. In Global mode the global
- * selector carries all traffic; in Rule mode it carries only what the rules send to it, so the
- * caption names the selector instead of claiming the node is current.
+ * hero so a proxy snapshot or a delay test recomposes only this row. Rule mode names the default
+ * route's group, since individual connections can match other rules.
  */
 @Composable
 private fun HomeCurrentNodeRow(
@@ -599,13 +577,17 @@ private fun HomeCurrentNodeRow(
     val appState by LocalAppStateStore.current.collectAppState()
     val latestAppState = rememberUpdatedState(appState)
     val directMode = singBoxMode == SingBoxModeDirect
-    val currentOutbound = remember(runtime.proxies, directMode) {
-        if (directMode) null else activeSingBoxNodeTag(runtime.proxies)
+    val outbound = remember(runtime.proxies, singBoxMode, appState.routeFinal) {
+        runtime.proxies.homeOutbound(singBoxMode, appState.routeFinal)
     }
+    val currentOutbound = outbound.node
     // The runtime reports managed tags (outbound_7_...), so map the active one
     // back to the alias the user gave the node.
     val currentOutboundAlias = remember(currentOutbound, appState) {
         managedOutboundAlias(appState, currentOutbound)
+    }
+    val groupLabel = remember(outbound.group, appState) {
+        managedOutboundAlias(appState, outbound.group)
     }
     val outboundLabel = when {
         directMode -> stringResource(R.string.sing_box_mode_direct)
@@ -614,12 +596,12 @@ private fun HomeCurrentNodeRow(
         !currentOutboundAlias.isNullOrBlank() -> currentOutboundAlias
         else -> stringResource(R.string.home_current_outbound_none)
     }
-    val title = stringResource(
-        if (singBoxMode == SingBoxModeRule) R.string.routing_global else R.string.home_current_node_title,
-    )
-    val testableNode = currentOutbound?.takeIf { tag ->
-        serviceEnabled && runtime.running && tag != APP_DIRECT_OUTBOUND && tag != APP_GLOBAL_SELECTOR
+    val title = when {
+        singBoxMode != SingBoxModeRule -> stringResource(R.string.home_current_node_title)
+        outbound.group == APP_GLOBAL_SELECTOR -> stringResource(R.string.routing_global)
+        else -> groupLabel ?: stringResource(R.string.common_unknown)
     }
+    val testableNode = outbound.testableNode?.takeIf { serviceEnabled && runtime.running }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -643,6 +625,7 @@ private fun HomeCurrentNodeRow(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = outboundLabel,
@@ -874,7 +857,7 @@ private fun NodeDelayChip(
     val text = when (status) {
         SingBoxProxyDelayStatus.Testing -> stringResource(R.string.sing_box_proxies_delay_testing)
         SingBoxProxyDelayStatus.NotTested -> stringResource(R.string.sing_box_proxies_delay_not_tested)
-        SingBoxProxyDelayStatus.Failed -> stringResource(R.string.sing_box_proxies_delay_status_failed)
+        SingBoxProxyDelayStatus.Failed -> stringResource(R.string.common_failed)
         SingBoxProxyDelayStatus.Measured -> stringResource(R.string.monitor_milliseconds, delayMs ?: 0)
     }
     val tint = when (status) {
@@ -1001,7 +984,7 @@ private fun MonitoringEntryCard(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 12.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
         ) {
             // Caption-sized title next to its glyph: the numbers below are what the tile is for.
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1020,7 +1003,7 @@ private fun MonitoringEntryCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
             content()
         }
     }
@@ -1224,7 +1207,7 @@ private const val NetworkActivityVerticalPitchScale = 2.6f
 
 private const val NetworkActivitySlotCount = HomeNetworkSampleLimit
 
-private val HomeMonitoringTileHeight = 132.dp
+private val HomeMonitoringTileHeight = 126.dp
 
 private val NetworkActivityChartHeight = 120.dp
 private val NetworkActivityInlineHeadingWidth = 852.dp
@@ -1263,6 +1246,13 @@ private fun rememberServiceUptimeText(): String? {
     val uptimeMillis by produceState<Long?>(null, appState.proxyRunning, appState.runMode) {
         value = null
         if (!appState.proxyRunning) return@produceState
+        if (appState.runMode == RunModeVpnService) {
+            services.monitoring.state.first { state ->
+                state.resource.source == ProcessStatsSourceKind.VpnProcess && state.resource.uptimeMillis != null
+            }
+        } else {
+            services.singBoxRuntime.state.first { it.serviceStartedAtMillis > 0L }
+        }
         while (true) {
             value = if (appState.runMode == RunModeVpnService) {
                 val resource = services.monitoring.state.value.resource
