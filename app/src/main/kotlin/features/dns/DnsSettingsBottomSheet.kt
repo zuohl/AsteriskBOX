@@ -4,7 +4,6 @@
 package features.dns
 
 import engine.singbox.config.DnsConfigurationMatchFields
-import engine.singbox.config.DnsConfigurationServerTypes
 
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
@@ -46,8 +45,12 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.EndpointBackedDnsServerTypes
 import app.ManagedOutboundChoice
+import app.NetworkDnsServerTypes
+import app.SingBoxRouteNetworkTypes
 import app.LocalAppStateStore
+import app.dnsConfigurationServerTags
 import app.collectAppState
 import features.proxy.app.AppPackagePickerAction
 import features.resources.runtime.singBoxHostsFiles
@@ -74,12 +77,12 @@ import engine.singbox.isSingBoxDnsRCode
 import engine.singbox.isSingBoxUnsigned32
 import engine.singbox.singBoxRuleMatcherValueError
 import features.settings.DnsSettingsDraft
+import features.settings.SettingsDropdownRow
+import features.settings.SettingsSwitchRow
 import features.settings.sheets.SettingsModalBottomSheet
 import features.settings.sheets.SettingsSheetContent
 import features.settings.sheets.SettingsSheetSection
 import features.settings.sheets.SettingsTextField
-import features.settings.sheets.SwitchPreference
-import features.settings.sheets.WindowDropdownPreference
 import app.R
 import ui.components.AsteriskCancelButton
 import ui.components.AsteriskInfoChip
@@ -87,6 +90,7 @@ import ui.components.AsteriskSaveButton
 import ui.components.EditorPagePane
 import ui.components.EditorPageScaffold
 import ui.components.ReferenceSelectionCard
+import ui.components.ReorderableEditorColumn
 import ui.components.RuleEditorChipGroupCard
 import ui.components.RuleEditorChoice
 import ui.components.RuleEditorChoiceCard
@@ -94,7 +98,6 @@ import ui.components.RuleEditorSectionTitle
 import ui.components.RuleEditorSwitchCard
 import ui.components.RuleEditorTextField
 import ui.components.StringListEditor
-import ui.components.WarningConfirmDialog
 import ui.components.localizedLabel
 import ui.components.ruleEditorChoices
 import ui.components.singBoxOptionLabel
@@ -105,7 +108,6 @@ import ui.icons.AsteriskIcons as Icons
 
 private val DnsIpVersions = listOf("", "4", "6")
 private val DnsNetworks = listOf("tcp", "udp")
-private val DnsNetworkTypes = listOf("wifi", "cellular", "ethernet", "other")
 private val DnsRejectMethods = listOf("default", "drop")
 
 private val DnsResponseCodes = listOf(
@@ -132,8 +134,6 @@ private val DnsResponseCodes = listOf(
     "BADTRUNC",
     "BADCOOKIE",
 )
-private val NetworkDnsServerTypes = setOf("udp", "tcp", "tls", "quic", "https", "h3")
-private val EndpointDnsServerTypes = setOf("tailscale", "openconnect", "openvpn")
 
 private data class DnsServerEditorState(
     val index: Int?,
@@ -231,7 +231,7 @@ internal fun DnsSettingsBottomSheet(
         key(show) {
             SettingsSheetContent {
                 SettingsSheetSection(title = stringResource(R.string.settings_dns_section_basic)) {
-                    SwitchPreference(
+                    SettingsSwitchRow(
                         title = stringResource(R.string.settings_vpn_local_dns),
                         icon = Icons.Rounded.Dns,
                         summary = stringResource(R.string.settings_vpn_local_dns_summary),
@@ -244,7 +244,7 @@ internal fun DnsSettingsBottomSheet(
                         exit = AsteriskMotion.contentExit(),
                     ) {
                         Column {
-                            SwitchPreference(
+                            SettingsSwitchRow(
                                 title = "FakeIP",
                                 icon = Icons.Rounded.Dns,
                                 summary = stringResource(R.string.settings_fake_ip_summary),
@@ -267,7 +267,7 @@ internal fun DnsSettingsBottomSheet(
                             }
                         }
                     }
-                    WindowDropdownPreference(
+                    SettingsDropdownRow(
                         title = stringResource(R.string.settings_dns_final),
                         icon = Icons.AutoMirrored.Rounded.AltRoute,
                         items = serverLabels,
@@ -278,7 +278,7 @@ internal fun DnsSettingsBottomSheet(
                         summary = defaultServerError
                             ?: stringResource(R.string.settings_dns_final_summary),
                     )
-                    WindowDropdownPreference(
+                    SettingsDropdownRow(
                         title = stringResource(R.string.settings_dns_default_domain_resolver),
                         icon = Icons.Rounded.Public,
                         items = defaultDomainResolverLabels,
@@ -298,7 +298,7 @@ internal fun DnsSettingsBottomSheet(
                                 R.string.settings_dns_default_domain_resolver_summary,
                             ),
                     )
-                    SwitchPreference(
+                    SettingsSwitchRow(
                         title = stringResource(R.string.settings_dns_optimistic_cache),
                         icon = Icons.Rounded.Speed,
                         summary = stringResource(R.string.settings_dns_optimistic_cache_summary),
@@ -319,7 +319,7 @@ internal fun DnsSettingsBottomSheet(
                         exit = AsteriskMotion.contentExit(),
                     ) {
                         Column {
-                            SwitchPreference(
+                            SettingsSwitchRow(
                                 title = stringResource(R.string.settings_dns_disable_cache),
                                 icon = Icons.Rounded.Storage,
                                 checked = draft.dnsDisableCache,
@@ -332,7 +332,7 @@ internal fun DnsSettingsBottomSheet(
                                     )
                                 },
                             )
-                            SwitchPreference(
+                            SettingsSwitchRow(
                                 title = stringResource(R.string.settings_dns_disable_expire),
                                 icon = Icons.Rounded.History,
                                 checked = draft.dnsDisableExpire,
@@ -374,7 +374,7 @@ internal fun DnsSettingsBottomSheet(
                         enter = AsteriskMotion.contentEnter(),
                         exit = AsteriskMotion.contentExit(),
                     ) {
-                        SwitchPreference(
+                        SettingsSwitchRow(
                             title = stringResource(R.string.settings_dns_store_fake_ip),
                             icon = Icons.Rounded.Storage,
                             summary = stringResource(R.string.settings_dns_store_fake_ip_summary),
@@ -382,7 +382,7 @@ internal fun DnsSettingsBottomSheet(
                             onCheckedChange = { onDraftChange(draft.copy(storeFakeIp = it)) },
                         )
                     }
-                    SwitchPreference(
+                    SettingsSwitchRow(
                         title = stringResource(R.string.settings_dns_store_dns),
                         icon = Icons.Rounded.History,
                         summary = stringResource(R.string.settings_dns_store_dns_summary),
@@ -406,8 +406,13 @@ internal fun DnsSettingsBottomSheet(
                             showServerEditor = true
                         },
                     ) {
-                        draft.dnsServers.forEachIndexed { index, server ->
+                        ReorderableEditorColumn(
+                            items = draft.dnsServers,
+                            onReorder = { onDraftChange(draft.copy(dnsServers = it)) },
+                            enabled = show && !saving && !showServerEditor,
+                        ) { index, server, dragModifier ->
                             DnsObjectRow(
+                                modifier = Modifier.padding(top = 6.dp).then(dragModifier),
                                 title = server.remarks.ifBlank { dnsServerTypeLabel(server.type) },
                                 summary = dnsServerSummary(server, endpointLabels, unavailableLabel),
                                 onEdit = {
@@ -564,7 +569,7 @@ private fun DnsServerEditorSheet(
     val unavailableLabel = stringResource(R.string.common_unavailable)
     val detourError = unavailableLabel.takeIf { server.detour.isNotBlank() && server.detour !in outboundProxyTags }
     val endpointError = when {
-        server.type !in EndpointDnsServerTypes -> null
+        server.type !in EndpointBackedDnsServerTypes -> null
         server.endpoint.isBlank() -> requiredError
         server.endpoint !in endpointTags -> unavailableLabel
         else -> null
@@ -621,7 +626,7 @@ private fun DnsServerEditorSheet(
         onDismissRequest = onDismissRequest,
     ) {
         SettingsSheetContent {
-            WindowDropdownPreference(
+            SettingsDropdownRow(
                 title = stringResource(R.string.settings_dns_server_type),
                 icon = Icons.Rounded.Dns,
                 items = serverTypeLabels,
@@ -650,7 +655,7 @@ private fun DnsServerEditorSheet(
                 Column(modifier = Modifier.fillMaxWidth()) {
                     when (currentLayout.kind) {
                     DnsServerFieldKind.Local -> {
-                    SwitchPreference(
+                    SettingsSwitchRow(
                         title = stringResource(R.string.settings_dns_prefer_go),
                         icon = Icons.Rounded.Tune,
                         checked = server.preferGo,
@@ -744,7 +749,7 @@ private fun DnsServerEditorSheet(
                             label = stringResource(R.string.settings_dns_tls_server_name),
                             errorText = null,
                         )
-                        SwitchPreference(
+                        SettingsSwitchRow(
                             title = stringResource(R.string.settings_dns_tls_insecure),
                             icon = Icons.Rounded.Security,
                             checked = server.tlsInsecure,
@@ -795,7 +800,7 @@ private fun DnsServerEditorSheet(
                     }
                     DnsServerFieldKind.Endpoint -> {
                     val endpointValues = listOf("") + endpointTags
-                    WindowDropdownPreference(
+                    SettingsDropdownRow(
                         title = stringResource(R.string.settings_dns_endpoint),
                         icon = Icons.Rounded.Hub,
                         items = listOf(stringResource(R.string.common_not_specified)) +
@@ -810,13 +815,13 @@ private fun DnsServerEditorSheet(
                         },
                         summary = endpointError.orEmpty(),
                     )
-                    SwitchPreference(
+                    SettingsSwitchRow(
                         title = stringResource(R.string.settings_dns_accept_default_resolvers),
                         icon = Icons.Rounded.Dns,
                         checked = server.acceptDefaultResolvers,
                         onCheckedChange = { onEditorChange(server.copy(acceptDefaultResolvers = it)) },
                     )
-                    SwitchPreference(
+                    SettingsSwitchRow(
                         title = stringResource(R.string.settings_dns_accept_search_domain),
                         icon = Icons.Rounded.Search,
                         checked = server.acceptSearchDomain,
@@ -830,7 +835,7 @@ private fun DnsServerEditorSheet(
                         label = stringResource(R.string.settings_dns_resolved_service),
                         errorText = serviceError,
                     )
-                    SwitchPreference(
+                    SettingsSwitchRow(
                         title = stringResource(R.string.settings_dns_accept_default_resolvers),
                         icon = Icons.Rounded.Dns,
                         checked = server.acceptDefaultResolvers,
@@ -856,7 +861,7 @@ private fun DnsDialFields(
 ) {
     val domainResolverTags = domainResolverChoices.map(ManagedReferenceChoice::tag)
     val domainResolverValues = listOf("") + domainResolverTags
-    WindowDropdownPreference(
+    SettingsDropdownRow(
         title = stringResource(R.string.settings_dns_domain_resolver),
         icon = Icons.Rounded.Dns,
         items = listOf(stringResource(R.string.common_not_specified)) +
@@ -872,7 +877,7 @@ private fun DnsDialFields(
         summary = domainResolverError.orEmpty(),
     )
     val detourValues = listOf("") + outboundProxyChoices.map(ManagedOutboundChoice::tag)
-    WindowDropdownPreference(
+    SettingsDropdownRow(
         title = stringResource(R.string.settings_dns_outbound_proxy),
         icon = Icons.AutoMirrored.Rounded.AltRoute,
         items = listOf(stringResource(R.string.common_not_specified)) +
@@ -899,15 +904,13 @@ internal fun DnsRuleEditorScaffold(
     onEditorChange: (SingBoxDnsRuleState) -> Unit,
     onDismissRequest: () -> Unit,
     onSave: (SingBoxDnsRuleState) -> Unit,
-    onEditChild: (SingBoxDnsRuleState, SingBoxDnsRuleState) -> Unit,
+    onEditChild: (SingBoxDnsRuleState) -> Unit,
     nested: Boolean = false,
     editorPane: EditorPagePane? = null,
 ) {
     val rule = editor.rule.withoutInactiveFields()
     val appState by LocalAppStateStore.current.collectAppState()
-    val configurationTags = appState.dnsServers.filter { it.type in DnsConfigurationServerTypes }
-        .mapTo(mutableSetOf()) { it.tag }
-    var pendingChildDelete by remember { mutableStateOf<SingBoxDnsRuleState?>(null) }
+    val configurationTags = appState.dnsConfigurationServerTags()
     var typeGeneration by remember(editor.index, rule.id) { mutableIntStateOf(0) }
     var actionGeneration by remember(editor.index, rule.id) { mutableIntStateOf(0) }
     val pendingMatchers = remember(editor.index, rule.id, rule.type, typeGeneration) {
@@ -949,7 +952,7 @@ internal fun DnsRuleEditorScaffold(
                 "preferred_by" -> preferredByChoices.map { choice -> choice.first }
                 "match_response" -> null
                 "protocol" -> protocolChoices.map { choice -> choice.first }
-                "network_type" -> DnsNetworkTypes
+                "network_type" -> SingBoxRouteNetworkTypes
                 "rule_set" -> ruleSetChoices.map { choice -> choice.first }
                 else -> null
             }
@@ -1128,7 +1131,7 @@ internal fun DnsRuleEditorScaffold(
                             SingBoxDnsRuleLogicalModeAnd,
                             SingBoxDnsRuleLogicalModeOr,
                         )
-                        WindowDropdownPreference(
+                        SettingsDropdownRow(
                             title = stringResource(R.string.routing_logical_mode),
                             horizontalPadding = 0.dp,
                             icon = Icons.Rounded.AccountTree,
@@ -1151,27 +1154,11 @@ internal fun DnsRuleEditorScaffold(
                     item(key = "logic-conditions") {
                         DnsLogicalChildrenCard(
                             rules = rule.logicalRules,
+                            onRulesChange = { onEditorChange(rule.copy(logicalRules = it)) },
                             onAdd = {
-                                onEditChild(
-                                    rule,
-                                    SingBoxDnsRuleState(id = rule.nextLogicalDnsRuleId()),
-                                )
+                                onEditChild(SingBoxDnsRuleState(id = rule.nextLogicalDnsRuleId()))
                             },
-                            onEdit = { child -> onEditChild(rule, child) },
-                            onEnabledChange = { child, enabled ->
-                                onEditorChange(
-                                    rule.copy(
-                                        logicalRules = rule.logicalRules.map { candidate ->
-                                            if (candidate.id == child.id) {
-                                                candidate.copy(enabled = enabled)
-                                            } else {
-                                                candidate
-                                            }
-                                        },
-                                    ),
-                                )
-                            },
-                            onDelete = { child -> pendingChildDelete = child },
+                            onEdit = onEditChild,
                         )
                     }
                 } else {
@@ -1193,7 +1180,7 @@ internal fun DnsRuleEditorScaffold(
                         }
                         if (sectionIndex == 0) {
                             item(key = "ip-version") {
-                                WindowDropdownPreference(
+                                SettingsDropdownRow(
                                     title = dnsRuleMatcherLabel("ip_version"),
                                     horizontalPadding = 0.dp,
                                     icon = Icons.Rounded.Language,
@@ -1250,32 +1237,6 @@ internal fun DnsRuleEditorScaffold(
             }
         }
     }
-
-    WarningConfirmDialog(
-        show = pendingChildDelete != null,
-        title = stringResource(R.string.routing_delete_condition_title),
-        summary = stringResource(
-            R.string.routing_delete_condition_message,
-            pendingChildDelete?.remarks?.takeIf(String::isNotBlank)
-                ?: stringResource(R.string.routing_unnamed_condition),
-        ),
-        dismissText = stringResource(R.string.common_cancel),
-        confirmText = stringResource(R.string.common_delete),
-        onDismissRequest = { pendingChildDelete = null },
-        onConfirm = {
-            val childId = pendingChildDelete?.id
-            if (childId != null) {
-                onEditorChange(
-                    rule.copy(
-                        logicalRules = rule.logicalRules.filterNot { child ->
-                            child.id == childId
-                        },
-                    ),
-                )
-            }
-            pendingChildDelete = null
-        },
-    )
 }
 
 @Composable
@@ -1539,7 +1500,7 @@ private fun DnsRuleMatchFieldEditor(
             onPendingChange(false)
         }
         "network_type" -> {
-            val choices = DnsNetworkTypes.map { networkType ->
+            val choices = SingBoxRouteNetworkTypes.map { networkType ->
                 val label = stringResource(
                     when (networkType) {
                         "wifi" -> R.string.routing_network_type_wifi
@@ -1583,7 +1544,7 @@ private fun DnsRuleMatchFieldEditor(
             }
             val customInvalid = customMode && !isSingBoxDnsRCode(customValue)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                WindowDropdownPreference(
+                SettingsDropdownRow(
                     title = dnsRuleMatcherLabel(matcher),
                     horizontalPadding = 0.dp,
                     icon = Icons.Rounded.Policy,
@@ -1690,7 +1651,7 @@ private fun DnsRuleMatchFieldEditor(
                 ?.takeIf { index -> index >= 0 }
                 ?.plus(1)
                 ?: 0
-            WindowDropdownPreference(
+            SettingsDropdownRow(
                 title = dnsRuleMatcherLabel(matcher),
                 icon = Icons.Rounded.Policy,
                 items = listOf(
@@ -1864,15 +1825,14 @@ private fun DnsObjectList(
 
 @Composable
 private fun DnsObjectRow(
+    modifier: Modifier,
     title: String,
     summary: String,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 6.dp),
+        modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
         shape = AsteriskShapeTokens.InnerContainer,
     ) {
@@ -1937,7 +1897,7 @@ private fun dnsServerSummary(
         "group" -> server.servers.takeIf(List<String>::isNotEmpty)
             ?.joinToString(", ")
             ?: stringResource(R.string.settings_dns_group_servers_empty)
-        in EndpointDnsServerTypes ->
+        in EndpointBackedDnsServerTypes ->
             visibleManagedReference(server.endpoint, endpointLabels, unavailableLabel)
         "resolved" -> server.service
         else -> null
@@ -2066,6 +2026,7 @@ private fun dnsRuleMatcherLabelResource(field: String): Int = when (field) {
     "wifi_ssid" -> R.string.rule_matcher_wifi_ssid
     "wifi_bssid" -> R.string.rule_matcher_wifi_bssid
     "match_response" -> R.string.settings_dns_matcher_match_response
+    "ip_match_ptr" -> R.string.settings_dns_matcher_ip_match_ptr
     "ip_cidr" -> R.string.settings_dns_matcher_ip_cidr
     "ip_is_private" -> R.string.settings_dns_matcher_ip_is_private
     "ip_accept_any" -> R.string.settings_dns_matcher_ip_accept_any

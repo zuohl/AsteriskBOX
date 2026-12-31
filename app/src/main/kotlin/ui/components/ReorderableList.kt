@@ -3,156 +3,191 @@
 
 package ui.components
 
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.lazy.grid.LazyGridState
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.zIndex
 import sh.calvin.reorderable.ReorderableCollectionItemScope
-import sh.calvin.reorderable.ReorderableLazyGridState
-import sh.calvin.reorderable.ReorderableLazyListState
-import sh.calvin.reorderable.rememberReorderableLazyGridState
-import sh.calvin.reorderable.rememberReorderableLazyListState
+import ui.theme.AsteriskShapeTokens
+import kotlin.math.abs
 
-internal class AsteriskReorderableLazyGridState(
-    val reorderableState: ReorderableLazyGridState,
-    val hapticFeedback: HapticFeedback,
-)
+/** Reorder a draft inside an already scrolling editor, without a nested scroll container. */
+@Composable
+internal fun <T> ReorderableEditorColumn(
+    items: List<T>,
+    onReorder: (List<T>) -> Unit,
+    enabled: Boolean = true,
+    verticalArrangement: Arrangement.Vertical = Arrangement.Top,
+    content: @Composable (index: Int, item: T, dragModifier: Modifier) -> Unit,
+) {
+    if (items.isEmpty()) return
+    val haptics = LocalHapticFeedback.current
+    val currentOnReorder by rememberUpdatedState(onReorder)
+    val canDrag = enabled && items.size > 1
 
-internal class AsteriskReorderableLazyListState(
-    val reorderableState: ReorderableLazyListState,
-    val hapticFeedback: HapticFeedback,
-)
+    // Invalidate a pending drop if the draft changes before the animation finishes.
+    key(items) {
+        val gap = with(LocalDensity.current) { verticalArrangement.spacing.roundToPx() }
+        val drag = remember(canDrag, gap) { EditorDrag(items.size, gap) }
+        if (drag.settling) {
+            LaunchedEffect(drag) {
+                animate(drag.offset, drag.destination, animationSpec = EditorPlacement) { value, _ ->
+                    drag.offset = value
+                }
+                val from = drag.from
+                val to = drag.to
+                drag.reset()
+                if (from != to) {
+                    currentOnReorder(items.toMutableList().apply { add(to, removeAt(from)) })
+                }
+            }
+        }
 
-internal fun verticalReorderScrollThresholdPadding(
-    contentPadding: PaddingValues,
-    bottomPadding: Dp = contentPadding.calculateBottomPadding(),
-): PaddingValues = PaddingValues(
+        Column(verticalArrangement = verticalArrangement) {
+            items.forEachIndexed { index, item ->
+                val active = drag.from == index
+                val shift = animateFloatAsState(drag.shift(index), EditorPlacement, label = "editorPlacement")
+                val lift = animateDraggedCardLift(active && !drag.settling, label = "editorItem")
+                Box(
+                    Modifier
+                        .onSizeChanged { drag.heights[index] = it.height }
+                        .zIndex(if (active) 1f else 0f)
+                        .graphicsLayer { translationY = if (active) drag.offset else shift.value },
+                ) {
+                    val handle = if (canDrag) Modifier.editorDragHandle(drag, index, haptics) else Modifier
+                    content(index, item, handle.draggedCardLift(lift, AsteriskShapeTokens.InnerContainerRadius))
+                }
+            }
+        }
+    }
+}
+
+private val EditorPlacement = tween<Float>(durationMillis = 150)
+
+private class EditorDrag(count: Int, private val gap: Int) {
+    val heights = IntArray(count)
+    var from by mutableIntStateOf(-1)
+    var to by mutableIntStateOf(-1)
+    var offset by mutableFloatStateOf(0f)
+    var destination = 0f
+    var settling by mutableStateOf(false)
+
+    fun reset() {
+        from = -1
+        to = -1
+        offset = 0f
+        destination = 0f
+        settling = false
+    }
+
+    // Compare the moving edge with the original row centers, never animated coordinates.
+    fun move(delta: Float): Boolean {
+        offset += delta
+        val direction = if (offset > 0f) 1 else -1
+        var target = from
+        var distance = 0
+        while (target + direction in heights.indices) {
+            val height = heights[target + direction]
+            if (height == 0 || abs(offset) < distance + gap + height / 2f) break
+            distance += gap + height
+            target += direction
+        }
+        destination = (distance * direction).toFloat()
+        if (target == to) return false
+        to = target
+        return true
+    }
+
+    fun shift(index: Int): Float = when (index) {
+        in (from + 1)..to -> -(heights[from] + gap).toFloat()
+        in to..<from -> (heights[from] + gap).toFloat()
+        else -> 0f
+    }
+}
+
+private fun Modifier.editorDragHandle(drag: EditorDrag, index: Int, haptics: HapticFeedback): Modifier =
+    pointerInput(drag, index) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val held = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+            if (drag.from != -1) return@awaitEachGesture
+            drag.from = index
+            drag.to = index
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            try {
+                while (true) {
+                    // Claim the release before nested edit/delete buttons see it.
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.singleOrNull() ?: break
+                    if (change.id != held.id || change.isConsumed) break
+                    val released = change.changedToUp()
+                    val delta = change.positionChange().y
+                    change.consume()
+                    if (delta != 0f && drag.move(delta)) {
+                        haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+                    }
+                    if (released) {
+                        drag.settling = true
+                        haptics.performHapticFeedback(HapticFeedbackType.GestureEnd)
+                        break
+                    }
+                }
+            } finally {
+                if (!drag.settling) drag.reset()
+            }
+        }
+    }
+
+internal fun verticalReorderScrollThresholdPadding(contentPadding: PaddingValues): PaddingValues = PaddingValues(
     top = contentPadding.calculateTopPadding(),
-    bottom = bottomPadding,
+    bottom = contentPadding.calculateBottomPadding(),
 )
 
-internal fun translateAsteriskReorderableLazyGridMove(
-    fromIndex: Int,
-    toIndex: Int,
-    itemCount: Int,
-    indexOffset: Int,
-): Pair<Int, Int>? {
-    val translatedFromIndex = fromIndex - indexOffset
-    val translatedToIndex = toIndex - indexOffset
-    if (
-        translatedFromIndex == translatedToIndex ||
-        translatedFromIndex !in 0 until itemCount ||
-        translatedToIndex !in 0 until itemCount
-    ) {
-        return null
-    }
-    return translatedFromIndex to translatedToIndex
-}
-
-@Composable
-internal fun rememberAsteriskReorderableLazyGridState(
-    lazyGridState: LazyGridState,
-    itemCount: Int,
-    indexOffset: Int = 0,
-    scrollThresholdPadding: PaddingValues = PaddingValues(),
-    onMove: (fromIndex: Int, toIndex: Int) -> Unit,
-): AsteriskReorderableLazyGridState {
-    val hapticFeedback = LocalHapticFeedback.current
-    val reorderableState = rememberReorderableLazyGridState(
-        lazyGridState = lazyGridState,
-        scrollThresholdPadding = scrollThresholdPadding,
-    ) { from, to ->
-        val [fromIndex, toIndex] = translateAsteriskReorderableLazyGridMove(
-            fromIndex = from.index,
-            toIndex = to.index,
-            itemCount = itemCount,
-            indexOffset = indexOffset,
-        ) ?: return@rememberReorderableLazyGridState
-        onMove(fromIndex, toIndex)
-        hapticFeedback.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
-    }
-    return AsteriskReorderableLazyGridState(reorderableState, hapticFeedback)
-}
-
-@Composable
-internal fun rememberAsteriskReorderableLazyListState(
-    lazyListState: LazyListState,
-    itemCount: Int,
-    indexOffset: Int = 0,
-    scrollThresholdPadding: PaddingValues = PaddingValues(),
-    onMove: (fromIndex: Int, toIndex: Int) -> Unit,
-): AsteriskReorderableLazyListState {
-    val hapticFeedback = LocalHapticFeedback.current
-    val reorderableState = rememberReorderableLazyListState(
-        lazyListState = lazyListState,
-        scrollThresholdPadding = scrollThresholdPadding,
-    ) { from, to ->
-        val [fromIndex, toIndex] = translateAsteriskReorderableLazyGridMove(
-            fromIndex = from.index,
-            toIndex = to.index,
-            itemCount = itemCount,
-            indexOffset = indexOffset,
-        ) ?: return@rememberReorderableLazyListState
-        onMove(fromIndex, toIndex)
-        hapticFeedback.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
-    }
-    return AsteriskReorderableLazyListState(reorderableState, hapticFeedback)
-}
-
 @Composable
 internal fun Modifier.longPressReorderDragHandle(
     scope: ReorderableCollectionItemScope,
     enabled: Boolean,
-    state: AsteriskReorderableLazyGridState,
-    onDragStarted: () -> Unit = {},
-    onDragStopped: () -> Unit = {},
-): Modifier = longPressReorderDragHandle(scope, enabled, state.hapticFeedback, onDragStarted, onDragStopped)
-
-@Composable
-internal fun Modifier.longPressReorderDragHandle(
-    scope: ReorderableCollectionItemScope,
-    enabled: Boolean,
-    state: AsteriskReorderableLazyListState,
-    onDragStarted: () -> Unit = {},
-    onDragStopped: () -> Unit = {},
-): Modifier = longPressReorderDragHandle(scope, enabled, state.hapticFeedback, onDragStarted, onDragStopped)
-
-@Composable
-private fun Modifier.longPressReorderDragHandle(
-    scope: ReorderableCollectionItemScope,
-    enabled: Boolean,
-    hapticFeedback: HapticFeedback,
-    onDragStarted: () -> Unit,
-    onDragStopped: () -> Unit,
+    preview: ReorderPreview<*>,
 ): Modifier {
     val gesture = remember { ReorderGesture() }
-    val currentStart by rememberUpdatedState(onDragStarted)
-    val currentStop by rememberUpdatedState(onDragStopped)
+    val currentPreview by rememberUpdatedState(preview)
     return with(scope) {
         this@longPressReorderDragHandle.consumeReorderRelease(gesture, enabled).longPressDraggableHandle(
             enabled = enabled,
             onDragStarted = {
                 gesture.started = true
-                hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                currentStart()
+                currentPreview.onDragStarted()
             },
-            onDragStopped = {
-                hapticFeedback.performHapticFeedback(HapticFeedbackType.GestureEnd)
-                currentStop()
-            },
+            onDragStopped = { currentPreview.onDragStopped() },
         )
     }
 }
@@ -167,19 +202,14 @@ private fun Modifier.consumeReorderRelease(gesture: ReorderGesture, enabled: Boo
         awaitEachGesture {
             awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             gesture.started = false
-            try {
-                do {
-                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                    if (gesture.started) {
-                        // Material Card handles clicks inside the drag modifier. Consume the
-                        // release before its Main pass, even when the item never moved.
-                        event.changes.forEach { change ->
-                            if (change.changedToUpIgnoreConsumed()) change.consume()
-                        }
+            do {
+                val changes = awaitPointerEvent(PointerEventPass.Initial).changes
+                if (gesture.started) {
+                    // Even a stationary long press must not click the card or its buttons.
+                    changes.forEach { change ->
+                        if (change.changedToUpIgnoreConsumed()) change.consume()
                     }
-                } while (event.changes.any { it.pressed })
-            } finally {
-                gesture.started = false
-            }
+                }
+            } while (changes.any { it.pressed })
         }
     }

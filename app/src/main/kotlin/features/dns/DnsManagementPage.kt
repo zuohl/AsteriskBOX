@@ -3,21 +3,12 @@
 
 package features.dns
 
-import engine.singbox.config.DnsConfigurationServerTypes
-
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
+import ui.components.AsteriskBackButton
 import ui.components.AsteriskScaffold
-import androidx.compose.material3.Text
+import ui.components.AsteriskCountedTitle
 import ui.components.AsteriskTopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -25,16 +16,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import app.AppState
 import app.LocalAppServices
 import app.LocalAppStateStore
-import app.LocalIsWideScreen
 import app.LocalNavigator
 import app.LocalUpdateAppState
 import app.SingBoxDnsRuleState
@@ -42,6 +29,7 @@ import app.SingBoxDnsRuleTypeLogical
 import app.collectAppState
 import app.managedInboundTags
 import app.managedReferenceRemarks
+import app.dnsConfigurationServerTags
 import app.managedRuleSetChoices
 import app.selectableDetourOutbounds
 import app.selectableDnsEndpoints
@@ -51,18 +39,19 @@ import features.resources.runtime.singBoxRuleSetFiles
 import features.settings.SettingsActionRow
 import features.settings.SettingsSectionCard
 import features.settings.toDnsSettingsDraft
+import features.singbox.rememberRuleCommit
 import features.singbox.tryCommitRuleConfiguration
 import kotlinx.coroutines.launch
 import app.R
 import ui.components.AsteriskInfoChip
 import ui.components.WarningConfirmDialog
 import ui.components.RuleManagementCard
+import ui.components.RuleManagementEmptyState
 import ui.components.RuleManagementGrid
 import ui.components.reorderByIds
 import ui.components.managedInboundChoices
 import ui.layout.pageContentPaddingWithCutout
 import ui.layout.pageListPadding
-import ui.theme.AsteriskMotion
 import ui.icons.AsteriskIcons as Icons
 
 @Composable
@@ -76,11 +65,9 @@ internal fun DnsManagementPage(
     val context = LocalContext.current
     val tipNotifier = LocalAppServices.current.tipNotifier
     val scope = rememberCoroutineScope()
-    val isWideScreen = LocalIsWideScreen.current
     var showDnsSettings by remember { mutableStateOf(initiallyOpenDnsSettings) }
     var dnsSettingsDraft by remember { mutableStateOf(appState.toDnsSettingsDraft()) }
     var pendingDelete by remember { mutableStateOf<SingBoxDnsRuleState?>(null) }
-    var pendingEnableRuleId by remember { mutableStateOf<Int?>(null) }
     var savingDnsSettings by remember { mutableStateOf(false) }
     val enableFailedMessage = stringResource(R.string.dns_rule_enable_failed)
     val validationFailedMessage = stringResource(R.string.settings_sing_box_validation_failed)
@@ -122,29 +109,10 @@ internal fun DnsManagementPage(
         }
     }
 
-    fun validateAndCommitEnable(
-        ruleId: Int,
-        baseState: AppState,
-        candidateState: AppState,
-    ) {
-        if (pendingEnableRuleId != null) return
-        pendingEnableRuleId = ruleId
-        scope.launch {
-            try {
-                val committed = tryCommitRuleConfiguration(
-                    context, baseState, candidateState, updateAppState,
-                    operation = "enable_dns_rule",
-                ) {
-                    val tags = candidateState.dnsServers.filter { it.type in DnsConfigurationServerTypes }
-                        .mapTo(mutableSetOf()) { it.tag }
-                    require(candidateState.dnsRules.first { it.id == ruleId }.hasValidDnsConfigurationMatchers(tags)) {
-                        "Invalid DNS configuration matcher reference"
-                    }
-                }
-                if (!committed) tipNotifier.show(enableFailedMessage)
-            } finally {
-                if (pendingEnableRuleId == ruleId) pendingEnableRuleId = null
-            }
+    val enable = rememberRuleCommit(appState, "enable_dns_rule", enableFailedMessage) { candidate, id ->
+        val rule = candidate.dnsRules.first { it.id == id }
+        require(rule.hasValidDnsConfigurationMatchers(candidate.dnsConfigurationServerTags())) {
+            "Invalid DNS configuration matcher reference"
         }
     }
 
@@ -152,29 +120,15 @@ internal fun DnsManagementPage(
         topBar = {
             AsteriskTopAppBar(
                 title = {
-                    Column {
-                        Text(stringResource(R.string.settings_dns_management))
-                        val countMotion = AsteriskMotion.fastEffects<Float>()
-                        AnimatedContent(
-                            targetState = appState.dnsRules.size,
-                            transitionSpec = AsteriskMotion.fadeThrough(countMotion),
-                            label = "dns-rule-count",
-                        ) { count ->
-                            Text(
-                                text = pluralStringResource(R.plurals.dns_rule_count, count, count),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
+                    AsteriskCountedTitle(
+                        title = stringResource(R.string.settings_dns_management),
+                        count = appState.dnsRules.size,
+                        countRes = R.plurals.dns_rule_count,
+                        animationLabel = "dns-rule-count",
+                    )
                 },
                 navigationIcon = {
-                    IconButton(onClick = navigator::pop) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.ArrowBack,
-                            stringResource(R.string.common_back),
-                        )
-                    }
+                    AsteriskBackButton(onClick = navigator::pop)
                 },
                 actions = {
                     IconButton(onClick = { navigator.push(app.navigation.Route.DnsRuleEdit()) }) {
@@ -184,17 +138,13 @@ internal fun DnsManagementPage(
             )
         },
     ) { innerPadding ->
-        val contentPadding = pageContentPaddingWithCutout(
-            innerPadding = innerPadding,
-            outerPadding = padding,
-            isWideScreen = isWideScreen,
-        )
+        val contentPadding = pageContentPaddingWithCutout(innerPadding, padding)
         DnsRuleGrid(
             rules = appState.dnsRules,
             referenceLabels = visibleReferenceLabels,
             unavailableLabel = unavailableLabel,
             contentPadding = pageListPadding(contentPadding, bottomExtra = 24.dp),
-            pendingEnableRuleId = pendingEnableRuleId,
+            pendingEnableRuleId = enable.pendingRuleId,
             onOpenDnsSettings = {
                 dnsSettingsDraft = appState.toDnsSettingsDraft()
                 showDnsSettings = true
@@ -207,13 +157,9 @@ internal fun DnsManagementPage(
             },
             onEnabledChange = { rule, enabled ->
                 if (enabled) {
-                    val baseState = appState
-                    validateAndCommitEnable(
-                        ruleId = rule.id,
-                        baseState = baseState,
-                        candidateState = baseState
-                            .withDnsRuleEnabled(rule.id, enabled = true)
-                            .withPrunedDnsEvaluationReferences(),
+                    enable.submit(
+                        rule.id,
+                        appState.withDnsRuleEnabled(rule.id, enabled = true).withPrunedDnsEvaluationReferences(),
                     )
                 } else {
                     updateAppState { state ->
@@ -322,7 +268,13 @@ private fun DnsRuleGrid(
                 )
             }
         },
-        emptyState = { DnsRuleEmptyState() },
+        emptyState = {
+            RuleManagementEmptyState(
+                icon = Icons.Rounded.Policy,
+                title = stringResource(R.string.dns_rules_empty),
+                summary = stringResource(R.string.dns_rules_empty_summary),
+            )
+        },
     ) { rule, isDragging, dragHandle ->
         DnsRuleCard(
             rule = rule,
@@ -335,37 +287,6 @@ private fun DnsRuleGrid(
             onEdit = { onEdit(rule) },
             onDelete = { onDelete(rule) },
             modifier = dragHandle,
-        )
-    }
-}
-
-@Composable
-private fun DnsRuleEmptyState() {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 240.dp)
-            .padding(horizontal = 28.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Icon(
-            imageVector = Icons.Rounded.Policy,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(48.dp),
-        )
-        Text(
-            text = stringResource(R.string.dns_rules_empty),
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 16.dp),
-        )
-        Text(
-            text = stringResource(R.string.dns_rules_empty_summary),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 6.dp),
         )
     }
 }

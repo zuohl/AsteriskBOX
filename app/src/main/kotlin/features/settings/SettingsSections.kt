@@ -12,7 +12,7 @@ import app.modes.RunModeVpnService
 import features.enhancement.EnhancementModulePreference
 import app.modes.supportsAppListEnhancement
 import app.modes.isRootRunMode
-import app.modes.supportsRootDeepSleep
+import app.modes.isRootSleepSupportAvailable
 import app.modes.supportsRootEbpfMatcher
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -53,9 +53,9 @@ internal fun SettingsAppSection(
     onLanguageModeChange: (Int) -> Unit,
     onOpenPersonalization: () -> Unit,
 ) {
-    SmallTitle(text = stringResource(R.string.settings_app))
+    SettingsSectionTitle(text = stringResource(R.string.settings_app))
     SettingsSectionCard {
-        OverlayDropdownPreference(
+        SettingsDropdownRow(
             title = stringResource(R.string.settings_language),
             icon = Icons.Rounded.Language,
             items = languageOptions,
@@ -63,7 +63,7 @@ internal fun SettingsAppSection(
             onSelectedIndexChange = onLanguageModeChange,
             accent = IconAccent.MaskBlue,
         )
-        ArrowPreference(
+        SettingsActionRow(
             title = stringResource(R.string.settings_personalization),
             summary = stringResource(R.string.settings_personalization_summary),
             icon = Icons.Rounded.Palette,
@@ -82,9 +82,9 @@ internal fun SettingsPrivacySection(
     hideLauncherIcon: Boolean,
     onHideLauncherIconChange: (Boolean) -> Unit,
 ) {
-    SmallTitle(text = stringResource(R.string.settings_privacy))
+    SettingsSectionTitle(text = stringResource(R.string.settings_privacy))
     SettingsSectionCard {
-        SwitchPreference(
+        SettingsSwitchRow(
             title = stringResource(R.string.settings_hide_recent_tasks),
             icon = Icons.Rounded.Apps,
             summary = stringResource(R.string.settings_hide_recent_tasks_summary),
@@ -92,7 +92,7 @@ internal fun SettingsPrivacySection(
             onCheckedChange = onHideRecentTasksChange,
             accent = IconAccent.MaskGrey,
         )
-        SwitchPreference(
+        SettingsSwitchRow(
             title = stringResource(R.string.settings_allow_screenshots),
             icon = Icons.Rounded.Lock,
             summary = stringResource(R.string.settings_allow_screenshots_summary),
@@ -116,7 +116,7 @@ private fun HideLauncherIconPreference(
 ) {
     var showConfirm by remember { mutableStateOf(false) }
     val dialCode = AndroidLauncherIcon.DIAL_CODE
-    SwitchPreference(
+    SettingsSwitchRow(
         title = stringResource(R.string.settings_hide_launcher_icon),
         icon = Icons.Rounded.Widgets,
         summary = stringResource(R.string.settings_hide_launcher_icon_summary, dialCode),
@@ -149,18 +149,18 @@ internal fun SettingsToolsSection(
     onOpenConfigPreview: () -> Unit,
     onOpenNetworkQualityTest: () -> Unit,
 ) {
-    SmallTitle(text = stringResource(R.string.settings_tools))
+    SettingsSectionTitle(text = stringResource(R.string.settings_tools))
     SettingsSectionCard {
         SettingsToolsItems.forEach { item ->
             when (item) {
-                SettingsToolsItem.ConfigPreview -> ArrowPreference(
+                SettingsToolsItem.ConfigPreview -> SettingsActionRow(
                     title = stringResource(R.string.settings_config_preview),
                     icon = Icons.Rounded.DataObject,
                     summary = stringResource(R.string.settings_config_preview_summary),
                     onClick = onOpenConfigPreview,
                     accent = IconAccent.MaskBlue,
                 )
-                SettingsToolsItem.NetworkQualityTest -> ArrowPreference(
+                SettingsToolsItem.NetworkQualityTest -> SettingsActionRow(
                     title = stringResource(R.string.settings_network_quality_test),
                     icon = Icons.Rounded.Speed,
                     summary = stringResource(R.string.settings_network_quality_test_summary),
@@ -192,74 +192,74 @@ internal fun SettingsCoreSection(
         .indexOf(coreLogLevel)
         .takeIf { index -> index >= 0 }
         ?: SettingsCoreLogLevelOptions.indexOf(DefaultSingBoxLogLevel)
-    SmallTitle(text = stringResource(R.string.settings_core))
+    SettingsSectionTitle(text = stringResource(R.string.settings_core))
     SettingsSectionCard {
         SettingsCoreItems.forEach { item ->
             when (item) {
-                SettingsCoreItem.DnsManagement -> ArrowPreference(
+                SettingsCoreItem.DnsManagement -> SettingsActionRow(
                     title = stringResource(R.string.settings_dns_management),
                     icon = Icons.Rounded.Dns,
                     summary = stringResource(R.string.settings_dns_summary),
                     onClick = onOpenDnsManagement,
                     accent = IconAccent.MaskBlueVariant,
                 )
-                SettingsCoreItem.Sniffer -> ArrowPreference(
+                SettingsCoreItem.Sniffer -> SettingsActionRow(
                     title = stringResource(R.string.settings_sniffer),
                     icon = Icons.Rounded.TravelExplore,
                     summary = snifferSettingsSummary,
                     onClick = onOpenSnifferSettings,
                     accent = IconAccent.MaskGreen,
                 )
-                SettingsCoreItem.Outbounds -> ArrowPreference(
+                SettingsCoreItem.Outbounds -> SettingsActionRow(
                     title = stringResource(R.string.settings_outbound_management),
                     icon = Icons.Rounded.Router,
                     summary = stringResource(R.string.settings_outbound_management_summary),
                     onClick = onOpenOutbounds,
                     accent = IconAccent.MaskBlue,
                 )
-                SettingsCoreItem.AppManagement -> ArrowPreference(
+                SettingsCoreItem.AppManagement -> SettingsActionRow(
                     title = stringResource(R.string.proxy_app_list_title),
                     icon = Icons.Rounded.Apps,
                     summary = stringResource(R.string.settings_app_management_summary),
                     onClick = onOpenApps,
                     accent = IconAccent.MaskPurple,
                 )
-                SettingsCoreItem.Resources -> ArrowPreference(
+                SettingsCoreItem.Resources -> SettingsActionRow(
                     title = stringResource(R.string.settings_resource_management),
                     icon = Icons.Rounded.Folder,
                     summary = stringResource(R.string.settings_resource_management_summary),
                     onClick = onOpenResourceManagement,
                     accent = IconAccent.MaskOrange,
                 )
-                SettingsCoreItem.Selectors -> ArrowPreference(
+                SettingsCoreItem.Selectors -> SettingsActionRow(
                     title = stringResource(R.string.settings_selector_management),
                     icon = Icons.Rounded.Tune,
                     summary = stringResource(R.string.settings_selector_management_summary),
                     onClick = onOpenSelectors,
                     accent = IconAccent.MaskGrey,
                 )
-                SettingsCoreItem.Endpoints -> ArrowPreference(
+                SettingsCoreItem.Endpoints -> SettingsActionRow(
                     title = stringResource(R.string.settings_endpoint_management),
                     icon = Icons.Rounded.VpnLock,
                     summary = stringResource(R.string.settings_endpoint_management_summary),
                     onClick = onOpenEndpoints,
                     accent = IconAccent.MaskRed,
                 )
-                SettingsCoreItem.Routing -> ArrowPreference(
+                SettingsCoreItem.Routing -> SettingsActionRow(
                     title = stringResource(R.string.settings_routing_management),
                     icon = Icons.AutoMirrored.Rounded.AltRoute,
                     summary = stringResource(R.string.settings_routing_management_summary),
                     onClick = onOpenRouting,
                     accent = IconAccent.MaskGreen,
                 )
-                SettingsCoreItem.ConnectionTest -> ArrowPreference(
+                SettingsCoreItem.ConnectionTest -> SettingsActionRow(
                     title = stringResource(R.string.connection_test_settings_title),
                     icon = Icons.Rounded.Speed,
                     summary = stringResource(R.string.connection_test_settings_summary),
                     onClick = onOpenConnectionTest,
                     accent = IconAccent.MaskBlue,
                 )
-                SettingsCoreItem.LogLevel -> OverlayDropdownPreference(
+                SettingsCoreItem.LogLevel -> SettingsDropdownRow(
                     title = stringResource(R.string.settings_log_level),
                     icon = Icons.Rounded.BugReport,
                     items = logLevelLabels,
@@ -288,9 +288,9 @@ internal fun SettingsAdvancedSection(
     onEnableIpv6PreferChange: (Boolean) -> Unit,
     onRunModeChange: (Int) -> Unit,
 ) {
-    SmallTitle(text = stringResource(R.string.settings_advanced))
+    SettingsSectionTitle(text = stringResource(R.string.settings_advanced))
     SettingsSectionCard {
-        SwitchPreference(
+        SettingsSwitchRow(
             title = stringResource(R.string.settings_broadcast_control),
             icon = Icons.Rounded.CellTower,
             summary = stringResource(R.string.settings_broadcast_control_summary),
@@ -298,7 +298,7 @@ internal fun SettingsAdvancedSection(
             onCheckedChange = onEnableBroadcastControlChange,
             accent = IconAccent.MaskYellow,
         )
-        SwitchPreference(
+        SettingsSwitchRow(
             title = stringResource(R.string.common_ipv6),
             icon = Icons.Rounded.Public,
             summary = stringResource(R.string.settings_ipv6_summary),
@@ -311,7 +311,7 @@ internal fun SettingsAdvancedSection(
             enter = AsteriskMotion.contentEnter(),
             exit = AsteriskMotion.contentExit(),
         ) {
-            SwitchPreference(
+            SettingsSwitchRow(
                 title = stringResource(R.string.settings_ipv6_prefer),
                 icon = Icons.Rounded.Route,
                 summary = stringResource(R.string.settings_ipv6_prefer_summary),
@@ -320,21 +320,21 @@ internal fun SettingsAdvancedSection(
                 accent = IconAccent.MaskGreen,
             )
         }
-        ArrowPreference(
+        SettingsActionRow(
             title = stringResource(R.string.settings_plugins),
             icon = Icons.Rounded.Extension,
             summary = stringResource(R.string.settings_plugins_summary),
             onClick = onOpenPlugins,
             accent = IconAccent.MaskCyan,
         )
-        ArrowPreference(
-            title = stringResource(R.string.singbox_override_script_title),
+        SettingsActionRow(
+            title = stringResource(R.string.sing_box_override_script_title),
             icon = Icons.Rounded.Code,
-            summary = stringResource(R.string.singbox_override_script_summary),
+            summary = stringResource(R.string.sing_box_override_script_summary),
             onClick = onOpenConfigOverrideScript,
             accent = IconAccent.MaskPurple,
         )
-        OverlayDropdownPreference(
+        SettingsDropdownRow(
             title = stringResource(R.string.settings_run_mode),
             icon = Icons.Rounded.SettingsEthernet,
             items = runModeOptions,
@@ -354,6 +354,7 @@ internal fun SettingsProxyModeSections(
     enableLocalDns: Boolean,
     enableTrafficStatsNotification: Boolean,
     enableVpnPrivateAddressBypass: Boolean,
+    enableVpnAppBypass: Boolean,
     enableVpnAppendHttpProxy: Boolean,
     enableVpnHevTun: Boolean,
     enableAutoConnect: Boolean,
@@ -364,7 +365,7 @@ internal fun SettingsProxyModeSections(
     enableRootEbpfPrivateAddressBypass: Boolean,
     tunBypassRuleSetsSummary: String,
     enableIpv6: Boolean,
-    enableRootDeepSleep: Boolean,
+    enableRootSleepSupport: Boolean,
     enableRootFakeIcmp: Boolean,
     enableRootIpv6Disabler: Boolean,
     externalInterfacesSummary: String,
@@ -375,6 +376,7 @@ internal fun SettingsProxyModeSections(
     onEbpfLocalDnsModeChange: (String) -> Unit,
     onEnableTrafficStatsNotificationChange: (Boolean) -> Unit,
     onEnableVpnPrivateAddressBypassChange: (Boolean) -> Unit,
+    onEnableVpnAppBypassChange: (Boolean) -> Unit,
     onEnableVpnAppendHttpProxyChange: (Boolean) -> Unit,
     onEnableVpnHevTunChange: (Boolean) -> Unit,
     onEnableAutoConnectChange: (Boolean) -> Unit,
@@ -384,7 +386,7 @@ internal fun SettingsProxyModeSections(
     onEnableRootEbpfDirectCidrBypassChange: (Boolean) -> Unit,
     onEnableRootEbpfPrivateAddressBypassChange: (Boolean) -> Unit,
     onOpenTunBypassRuleSets: () -> Unit,
-    onEnableRootDeepSleepChange: (Boolean) -> Unit,
+    onEnableRootSleepSupportChange: (Boolean) -> Unit,
     onEnableRootFakeIcmpChange: (Boolean) -> Unit,
     onEnableRootIpv6DisablerChange: (Boolean) -> Unit,
     onOpenExternalInterfaces: () -> Unit,
@@ -400,9 +402,9 @@ internal fun SettingsProxyModeSections(
         exit = ExitTransition.None,
     ) {
         Column {
-            SmallTitle(text = stringResource(R.string.settings_proxy_vpn_service))
+            SettingsSectionTitle(text = stringResource(R.string.settings_proxy_vpn_service))
             SettingsSectionCard {
-                SwitchPreference(
+                SettingsSwitchRow(
                     title = stringResource(R.string.settings_start_on_boot),
                     icon = Icons.Rounded.PowerSettingsNew,
                     summary = stringResource(R.string.settings_auto_connect_summary),
@@ -410,14 +412,14 @@ internal fun SettingsProxyModeSections(
                     onCheckedChange = onEnableAutoConnectChange,
                     accent = IconAccent.MaskPink,
                 )
-                ArrowPreference(
+                SettingsActionRow(
                     title = stringResource(R.string.settings_local_proxy),
                     icon = Icons.Rounded.Router,
                     summary = localProxySettingsSummary,
                     onClick = onOpenLocalProxySettings,
                     accent = IconAccent.MaskBlue,
                 )
-                SwitchPreference(
+                SettingsSwitchRow(
                     title = stringResource(R.string.settings_traffic_stats_notification),
                     icon = Icons.Rounded.Notifications,
                     summary = stringResource(R.string.settings_traffic_stats_notification_summary),
@@ -425,7 +427,7 @@ internal fun SettingsProxyModeSections(
                     onCheckedChange = onEnableTrafficStatsNotificationChange,
                     accent = IconAccent.MaskPink,
                 )
-                SwitchPreference(
+                SettingsSwitchRow(
                     title = stringResource(R.string.settings_vpn_bypass_private_addresses),
                     summary = stringResource(R.string.settings_vpn_bypass_private_addresses_summary),
                     checked = enableVpnPrivateAddressBypass,
@@ -433,8 +435,16 @@ internal fun SettingsProxyModeSections(
                     icon = Icons.Rounded.Route,
                     accent = IconAccent.MaskGreen,
                 )
+                SettingsSwitchRow(
+                    title = stringResource(R.string.settings_vpn_allow_bypass),
+                    summary = stringResource(R.string.settings_vpn_allow_bypass_summary),
+                    checked = enableVpnAppBypass,
+                    onCheckedChange = onEnableVpnAppBypassChange,
+                    icon = Icons.Rounded.SwapHoriz,
+                    accent = IconAccent.MaskBlue,
+                )
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    SwitchPreference(
+                    SettingsSwitchRow(
                         title = stringResource(R.string.settings_vpn_append_http_proxy),
                         icon = Icons.Rounded.Http,
                         summary = stringResource(R.string.settings_vpn_append_http_proxy_summary),
@@ -443,7 +453,7 @@ internal fun SettingsProxyModeSections(
                         accent = IconAccent.MaskOrange,
                     )
                 }
-                SwitchPreference(
+                SettingsSwitchRow(
                     title = stringResource(R.string.settings_vpn_hev_tun),
                     icon = Icons.Rounded.Memory,
                     summary = stringResource(R.string.settings_vpn_hev_tun_summary),
@@ -451,7 +461,7 @@ internal fun SettingsProxyModeSections(
                     onCheckedChange = onEnableVpnHevTunChange,
                     accent = IconAccent.MaskYellow,
                 )
-                ArrowPreference(
+                SettingsActionRow(
                     title = stringResource(R.string.settings_tun),
                     icon = Icons.Rounded.SettingsInputComponent,
                     summary = tunSettingsSummary,
@@ -467,7 +477,7 @@ internal fun SettingsProxyModeSections(
         exit = ExitTransition.None,
     ) {
         Column {
-            SmallTitle(
+            SettingsSectionTitle(
                 text = stringResource(
                     when (runMode) {
                         RunModeTun -> R.string.settings_proxy_tun
@@ -484,7 +494,7 @@ internal fun SettingsProxyModeSections(
             enter = AsteriskMotion.contentEnter(),
             exit = AsteriskMotion.contentExit(),
                 ) {
-                    SwitchPreference(
+                    SettingsSwitchRow(
                         title = stringResource(R.string.settings_start_on_boot),
                         icon = Icons.Rounded.PowerSettingsNew,
                         summary = stringResource(R.string.settings_root_boot_script_summary),
@@ -493,24 +503,24 @@ internal fun SettingsProxyModeSections(
                         accent = IconAccent.MaskPink,
                     )
                 }
-                ArrowPreference(
+                SettingsActionRow(
                     title = stringResource(R.string.settings_service_control),
                     icon = Icons.Rounded.PowerSettingsNew,
                     summary = stringResource(R.string.settings_service_control_summary),
                     onClick = onOpenServiceControl,
                     accent = IconAccent.MaskPink,
                 )
-                if (runMode.supportsRootDeepSleep()) {
-                    SwitchPreference(
-                        title = stringResource(R.string.settings_root_deep_sleep),
+                if (runMode.isRootSleepSupportAvailable()) {
+                    SettingsSwitchRow(
+                        title = stringResource(R.string.settings_root_sleep_support),
                         icon = Icons.Rounded.Bedtime,
                         accent = IconAccent.MaskGreen,
-                        summary = stringResource(R.string.settings_root_deep_sleep_summary),
-                        checked = enableRootDeepSleep,
-                        onCheckedChange = onEnableRootDeepSleepChange,
+                        summary = stringResource(R.string.settings_root_sleep_support_summary),
+                        checked = enableRootSleepSupport,
+                        onCheckedChange = onEnableRootSleepSupportChange,
                     )
                 }
-                SwitchPreference(
+                SettingsSwitchRow(
                     title = stringResource(R.string.settings_root_fake_icmp),
                     icon = Icons.Rounded.UTurnLeft,
                     accent = IconAccent.MaskBlue,
@@ -523,7 +533,7 @@ internal fun SettingsProxyModeSections(
                     enter = AsteriskMotion.contentEnter(),
                     exit = AsteriskMotion.contentExit(),
                 ) {
-                    SwitchPreference(
+                    SettingsSwitchRow(
                         title = stringResource(R.string.settings_root_ebpf_matcher),
                         icon = Icons.Rounded.Security,
                         summary = stringResource(R.string.settings_root_ebpf_matcher_summary),
@@ -549,7 +559,7 @@ internal fun SettingsProxyModeSections(
                         label = "settings-tun-bypass-control",
                     ) { useRuleSetSelector ->
                         if (useRuleSetSelector) {
-                            ArrowPreference(
+                            SettingsActionRow(
                                 title = stringResource(
                                     R.string.settings_root_ebpf_bypass_direct_cidrs,
                                 ),
@@ -559,7 +569,7 @@ internal fun SettingsProxyModeSections(
                                 accent = IconAccent.MaskGreen,
                             )
                         } else {
-                            SwitchPreference(
+                            SettingsSwitchRow(
                                 title = stringResource(
                                     R.string.settings_root_ebpf_bypass_direct_cidrs,
                                 ),
@@ -579,7 +589,7 @@ internal fun SettingsProxyModeSections(
                     enter = AsteriskMotion.contentEnter(),
                     exit = AsteriskMotion.contentExit(),
                 ) {
-                    SwitchPreference(
+                    SettingsSwitchRow(
                         title = stringResource(R.string.settings_root_ebpf_bypass_private_addresses),
                         icon = Icons.Rounded.Route,
                         summary = stringResource(R.string.settings_root_ebpf_bypass_private_addresses_summary),
@@ -596,7 +606,7 @@ internal fun SettingsProxyModeSections(
             enter = AsteriskMotion.contentEnter(),
             exit = AsteriskMotion.contentExit(),
                 ) {
-                    SwitchPreference(
+                    SettingsSwitchRow(
                         title = stringResource(R.string.settings_root_ipv6_disabler),
                         icon = Icons.Rounded.Public,
                         summary = stringResource(R.string.settings_root_ipv6_disabler_summary),
@@ -611,7 +621,7 @@ internal fun SettingsProxyModeSections(
                     exit = AsteriskMotion.contentExit(),
                 ) {
                     Column {
-                        OverlayDropdownPreference(
+                        SettingsDropdownRow(
                             title = stringResource(R.string.settings_ebpf_data_plane),
                             icon = Icons.Rounded.AccountTree,
                             summary = stringResource(R.string.settings_ebpf_local_data_plane_summary),
@@ -622,7 +632,7 @@ internal fun SettingsProxyModeSections(
                             },
                             accent = IconAccent.MaskPurple,
                         )
-                        OverlayDropdownPreference(
+                        SettingsDropdownRow(
                             title = stringResource(R.string.settings_ebpf_dns_mode),
                             icon = Icons.Rounded.Dns,
                             summary = stringResource(
@@ -638,7 +648,7 @@ internal fun SettingsProxyModeSections(
                         )
                     }
                 }
-                SwitchPreference(
+                SettingsSwitchRow(
                     title = stringResource(R.string.settings_traffic_stats_notification),
                     icon = Icons.Rounded.Notifications,
                     summary = stringResource(R.string.settings_traffic_stats_notification_summary),
@@ -646,7 +656,7 @@ internal fun SettingsProxyModeSections(
                     onCheckedChange = onEnableTrafficStatsNotificationChange,
                     accent = IconAccent.MaskPink,
                 )
-                ArrowPreference(
+                SettingsActionRow(
                     title = stringResource(R.string.settings_local_proxy),
                     icon = Icons.Rounded.Router,
                     summary = localProxySettingsSummary,
@@ -658,7 +668,7 @@ internal fun SettingsProxyModeSections(
             enter = AsteriskMotion.contentEnter(),
             exit = AsteriskMotion.contentExit(),
                 ) {
-                    ArrowPreference(
+                    SettingsActionRow(
                         title = stringResource(R.string.settings_tun),
                         icon = Icons.Rounded.SettingsInputComponent,
                         summary = tunSettingsSummary,
@@ -666,38 +676,19 @@ internal fun SettingsProxyModeSections(
                         accent = IconAccent.MaskBlueVariant,
                     )
                 }
-                AnimatedVisibility(
-                    visible = (runMode == RunModeEbpf || runMode == RunModeTun),
-                    enter = AsteriskMotion.contentEnter(),
-                    exit = AsteriskMotion.contentExit(),
-                ) {
-                    ArrowPreference(
-                        title = stringResource(R.string.settings_external_interfaces),
-                        icon = Icons.Rounded.Cable,
-                        summary = externalInterfacesSummary,
-                        onClick = onOpenExternalInterfaces,
-                        accent = IconAccent.MaskGrey,
-                    )
-                }
+                SettingsActionRow(
+                    title = stringResource(R.string.settings_external_interfaces),
+                    icon = Icons.Rounded.Cable,
+                    summary = externalInterfacesSummary,
+                    onClick = onOpenExternalInterfaces,
+                    accent = IconAccent.MaskGrey,
+                )
                 AnimatedVisibility(
                     visible = runMode != RunModeEbpf && runMode != RunModeTun,
                     enter = AsteriskMotion.contentEnter(),
                     exit = AsteriskMotion.contentExit(),
                 ) {
-                    ArrowPreference(
-                        title = stringResource(R.string.settings_external_interfaces),
-                        icon = Icons.Rounded.Cable,
-                        summary = externalInterfacesSummary,
-                        onClick = onOpenExternalInterfaces,
-                        accent = IconAccent.MaskGrey,
-                    )
-                }
-                AnimatedVisibility(
-                    visible = runMode != RunModeEbpf && runMode != RunModeTun,
-                    enter = AsteriskMotion.contentEnter(),
-                    exit = AsteriskMotion.contentExit(),
-                ) {
-                    ArrowPreference(
+                    SettingsActionRow(
                         title = stringResource(R.string.settings_ignored_interfaces),
                         icon = Icons.Rounded.Block,
                         summary = ignoredInterfacesSummary,
@@ -710,7 +701,7 @@ internal fun SettingsProxyModeSections(
                     enter = AsteriskMotion.contentEnter(),
                     exit = AsteriskMotion.contentExit(),
                 ) {
-                    ArrowPreference(
+                    SettingsActionRow(
                         title = stringResource(R.string.settings_private_addresses),
                         icon = Icons.Rounded.HomeWork,
                         summary = privateAddressCidrsSummary,
@@ -728,15 +719,15 @@ internal fun SettingsLogsSection(
     onOpenCoreLogs: () -> Unit,
     onOpenLogcatLogs: () -> Unit,
 ) {
-    SmallTitle(text = stringResource(R.string.settings_logs))
+    SettingsSectionTitle(text = stringResource(R.string.settings_logs))
     SettingsSectionCard {
-        ArrowPreference(
+        SettingsActionRow(
             title = stringResource(R.string.core_logs_title),
             icon = Icons.AutoMirrored.Rounded.Article,
             onClick = onOpenCoreLogs,
             accent = IconAccent.MaskGreen,
         )
-        ArrowPreference(
+        SettingsActionRow(
             title = stringResource(R.string.settings_logcat),
             icon = Icons.Rounded.Terminal,
             onClick = onOpenLogcatLogs,
@@ -752,9 +743,9 @@ internal fun SettingsBackupRestoreSection(
     onRestoreUserData: () -> Unit,
 ) {
     val busy = progressText != null
-    SmallTitle(text = stringResource(R.string.settings_backup_restore))
+    SettingsSectionTitle(text = stringResource(R.string.settings_backup_restore))
     SettingsSectionCard {
-        ArrowPreference(
+        SettingsActionRow(
             title = stringResource(R.string.settings_backup_user_data),
             summary = stringResource(R.string.settings_backup_user_data_summary),
             icon = Icons.Rounded.FileUpload,
@@ -762,7 +753,7 @@ internal fun SettingsBackupRestoreSection(
             onClick = onBackupUserData,
             accent = IconAccent.MaskYellow,
         )
-        ArrowPreference(
+        SettingsActionRow(
             title = stringResource(R.string.settings_restore_user_data),
             summary = stringResource(R.string.settings_restore_user_data_summary),
             icon = Icons.Rounded.FileDownload,
@@ -797,15 +788,15 @@ internal fun SettingsAboutSection(
     onOpenAbout: () -> Unit,
     onOpenLicenses: () -> Unit,
 ) {
-    SmallTitle(text = stringResource(R.string.about_title))
+    SettingsSectionTitle(text = stringResource(R.string.about_title))
     SettingsSectionCard(bottomPadding = 0.dp) {
-        ArrowPreference(
+        SettingsActionRow(
             title = stringResource(R.string.settings_about_project),
             icon = Icons.AutoMirrored.Rounded.Help,
             onClick = onOpenAbout,
             accent = IconAccent.MaskBlue,
         )
-        ArrowPreference(
+        SettingsActionRow(
             title = stringResource(R.string.settings_open_source_licenses),
             icon = Icons.Rounded.Policy,
             onClick = onOpenLicenses,

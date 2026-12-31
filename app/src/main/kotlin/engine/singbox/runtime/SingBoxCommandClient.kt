@@ -6,6 +6,7 @@ package engine.singbox.runtime
 import engine.network.ProxyIpProbeException
 import engine.network.ProxyIpProbeRequest
 import engine.network.ProxyIpProbeResponse
+import engine.proxy.DiagnosticRedaction
 import engine.singbox.SingBoxControlConfig
 import features.logs.AndroidCoreLogRepository
 import features.logs.currentLogTime
@@ -28,6 +29,8 @@ import io.nekohasekai.libbox.OutboundGroup
 import io.nekohasekai.libbox.OutboundGroupItem
 import io.nekohasekai.libbox.RemoteConnectionOptions
 import io.nekohasekai.libbox.StatusMessage
+import io.nekohasekai.libbox.TailscalePingHandler
+import io.nekohasekai.libbox.TailscaleStatusHandler
 import io.nekohasekai.libbox.newCommandClient
 import io.nekohasekai.libbox.newConnections
 import io.nekohasekai.libbox.newRemoteCommandClient
@@ -140,6 +143,14 @@ internal class SingBoxCommandClient(
     }
 
     fun dnsEvents(token: String) = requireClient().streamDnsEvents(token)
+
+    fun subscribeTailscaleStatus(handler: TailscaleStatusHandler) =
+        checkNotNull(requireClient().subscribeTailscaleStatus(handler))
+
+    fun setTailscaleExitNode(tag: String, stableId: String) = requireClient().setTailscaleExitNode(tag, stableId)
+
+    fun startTailscalePing(tag: String, ip: String, handler: TailscalePingHandler) =
+        checkNotNull(requireClient().startTailscalePing(tag, ip, handler))
 
     suspend fun probeProxyIp(request: ProxyIpProbeRequest, token: String): ProxyIpProbeResponse =
         suspendCancellableCoroutine { continuation ->
@@ -392,18 +403,13 @@ internal class SingBoxCommandClient(
                 )
             }
             val values = ArrayList<SingBoxConnection>(page.items.size)
-            var uploadTotal = 0L
-            var downloadTotal = 0L
             for (connection in page.items) {
                 val process = connection.processInfo.takeIf { connection.hasProcessInfo }
                 val packages = process?.packageNames.orEmpty()
-                uploadTotal += connection.uplinkTotal
-                downloadTotal += connection.downlinkTotal
                 values += SingBoxConnection(
                     id = connection.id,
                     network = connection.network.lowercase(),
                     protocol = connection.protocol,
-                    inboundType = connection.inboundType,
                     sourceAddress = connection.source,
                     destinationAddress = connection.displayDestination,
                     process = packages.firstOrNull() ?: process?.userName.orEmpty(),
@@ -421,8 +427,6 @@ internal class SingBoxCommandClient(
                 )
             }
             SingBoxConnectionsState(
-                uploadTotalBytes = uploadTotal,
-                downloadTotalBytes = downloadTotal,
                 connections = values,
                 updatedAtMillis = System.currentTimeMillis(),
             )
@@ -513,7 +517,11 @@ internal class SingBoxCommandLogWriter(
 
     fun append(level: Int, message: String, time: String = currentLogTime()) {
         if (level !in SingBoxLogLevelPanic..defaultLogLevel) return
-        appendPersisted(level.toLogLevelName(), message, time)
+        // sing-tailscale includes the interactive login URL in an info-level log.
+        val safeMessage = if ("waiting for authentication:" in message || "endpoint/tailscale[" in message ||
+            "tskey-" in message || "auth_key" in message
+        ) DiagnosticRedaction.redact(message) else message
+        appendPersisted(level.toLogLevelName(), safeMessage, time)
     }
 
     fun clear() {

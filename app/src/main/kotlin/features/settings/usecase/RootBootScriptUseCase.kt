@@ -16,6 +16,8 @@ import engine.root.runtime.RootSupervisorController
 import engine.root.RootModeEngine
 import features.logs.AndroidAppLogger
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import system.AndroidRootShellGateway
 
 internal class RootBootScriptUseCase(
@@ -70,13 +72,7 @@ internal class RootBootScriptUseCase(
         return install(state)
     }
 
-    suspend fun uninstall(rootAccessVerified: Boolean = false): RootBootScriptResult =
-        operationGate.exclusive {
-            if (!rootAccessVerified && !rootAccess.hasRootAccess()) {
-                return@exclusive RootBootScriptResult.RootUnavailable
-            }
-            uninstallUnlocked()
-        }
+    suspend fun uninstallForVpnSwitch() = operationGate.exclusive { controller.removeBoot() }
 
     suspend fun uninstallAndThen(
         rootAccessVerified: Boolean = false,
@@ -137,6 +133,23 @@ internal sealed interface RootBootScriptResult {
     data object RootUnavailable : RootBootScriptResult
 
     data class Failed(val error: Throwable) : RootBootScriptResult
+}
+
+internal class RootBootScriptOperationGate(
+    private val lifecycleLock: ProxyLifecycleLock,
+) {
+    private val mutex = Mutex()
+
+    /** Boot script removal touches no runtime configuration file. */
+    suspend fun <T> exclusive(action: suspend () -> T): T =
+        mutex.withLock { action() }
+
+    /**
+     * Boot publication writes the runtime configuration a running or launching cycle reads,
+     * so it waits for any lifecycle operation. The lifecycle lock is always taken first.
+     */
+    suspend fun <T> exclusiveWithLifecycle(action: suspend () -> T): T =
+        lifecycleLock.withLifecycleLock { mutex.withLock { action() } }
 }
 
 private const val RootBootLogTag = "RootBootScript"

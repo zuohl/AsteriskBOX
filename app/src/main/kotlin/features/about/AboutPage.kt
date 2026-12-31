@@ -6,16 +6,13 @@ package features.about
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyColumn
-import ui.icons.AsteriskIcons as Icons
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import ui.components.AsteriskBackButton
 import ui.components.AsteriskScaffold
 import androidx.compose.material3.Text
 import ui.components.AsteriskTopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import app.LocalIsWideScreen
 import app.LocalNavigator
 import app.R
 import androidx.compose.ui.res.stringResource
@@ -27,7 +24,6 @@ import ui.layout.singleColumnPageWidth
 fun AboutPage(
     padding: PaddingValues,
 ) {
-    val isWideScreen = LocalIsWideScreen.current
     val navigator = LocalNavigator.current
 
     AsteriskScaffold(
@@ -35,22 +31,13 @@ fun AboutPage(
             AsteriskTopAppBar(
                 title = { Text(stringResource(R.string.about_title)) },
                 navigationIcon = {
-                    IconButton(onClick = { navigator.pop() }) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = stringResource(R.string.common_back),
-                        )
-                    }
+                    AsteriskBackButton(onClick = navigator::pop)
                 },
             )
         },
     ) { innerPadding ->
         val contentPadding = pageListPadding(
-            pageContentPaddingWithCutout(
-                innerPadding = innerPadding,
-                outerPadding = padding,
-                isWideScreen = isWideScreen,
-            ),
+            pageContentPaddingWithCutout(innerPadding, padding),
         )
         LazyColumn(
             modifier = Modifier.singleColumnPageWidth(),

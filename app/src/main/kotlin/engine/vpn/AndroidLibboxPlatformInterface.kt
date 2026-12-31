@@ -4,7 +4,6 @@
 package engine.vpn
 
 import android.content.Context
-import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.DnsResolver
@@ -24,7 +23,6 @@ import android.os.Process
 import android.system.ErrnoException
 import android.system.OsConstants
 import app.modes.ProxyAppListModeBlacklist
-import app.modes.ProxyAppListModeGlobal
 import app.modes.ProxyAppListModeWhitelist
 import engine.network.NetworkCidrAddress
 import engine.network.PrivateAddressRoutes
@@ -56,7 +54,6 @@ import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import system.AndroidNetworks
-import system.getInstalledApplicationsCompat
 import utils.toTrimmedNonEmptyDistinctList
 import java.net.Inet6Address
 import java.net.InetAddress
@@ -88,42 +85,24 @@ internal class AndroidLibboxPlatformInterface(
         activeConfig = config
     }
 
-    fun closeTun() {
+    fun closeTun(): Boolean {
         closeDefaultInterfaceMonitor(null)
         packageCache.close()
-        closeTunDescriptor()
+        return closeTunDescriptor()
     }
 
-    private fun closeTunDescriptor() {
-        runCatching { tunFileDescriptor?.close() }
+    private fun closeTunDescriptor(): Boolean {
+        val closed = runCatching { tunFileDescriptor?.close() }
             .onFailure { error -> AndroidAppLogger.warn(LogTag, "Failed to close VPN TUN", error) }
         tunFileDescriptor = null
+        return closed.isSuccess
     }
 
     fun applicationOverride(policy: VpnApplicationPolicy): VpnApplicationOverride {
-        val selfPackage = service.packageName
+        val packages = policy.effectivePackageNames(service.packageName)
         return when (policy.mode) {
-            ProxyAppListModeWhitelist -> {
-                val included = policy.packageNames
-                    .filterNot { it.trim() == selfPackage }
-                    .toTrimmedNonEmptyDistinctList()
-                if (included.isEmpty()) {
-                    VpnApplicationOverride(
-                        excludePackages = installedPackageNames(),
-                    )
-                } else {
-                    VpnApplicationOverride(includePackages = included)
-                }
-            }
-
-            ProxyAppListModeBlacklist -> VpnApplicationOverride(
-                excludePackages = (policy.packageNames + selfPackage).toTrimmedNonEmptyDistinctList(),
-            )
-
-            ProxyAppListModeGlobal -> VpnApplicationOverride(
-                excludePackages = listOf(selfPackage),
-            )
-
+            ProxyAppListModeWhitelist -> VpnApplicationOverride(includePackages = packages)
+            ProxyAppListModeBlacklist -> VpnApplicationOverride(excludePackages = packages)
             else -> VpnApplicationOverride()
         }
     }
@@ -147,6 +126,7 @@ internal class AndroidLibboxPlatformInterface(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             builder.setMetered(false)
         }
+        if (config.allowBypass) builder.allowBypass()
         (inet4Addresses + inet6Addresses).forEach { prefix ->
             builder.addAddress(prefix.address, prefix.prefix)
         }
@@ -406,28 +386,20 @@ internal class AndroidLibboxPlatformInterface(
         return WIFIState(ssid, wifiInfo.bssid.orEmpty())
     }
 
-    override fun tailscaleHostname(): String = "${Build.MANUFACTURER} ${Build.MODEL}"
+    override fun deviceHostname(): String = "${Build.MANUFACTURER} ${Build.MODEL}"
 
-    override fun sendNotification(notification: Notification) {
-        AndroidAppLogger.info(
-            LogTag,
-            listOf(notification.title, notification.body).filter(String::isNotBlank).joinToString(": "),
-        )
-    }
+    // Notification titles and bodies may contain profile data.
+    override fun sendNotification(notification: Notification) = Unit
 
     override fun cancelNotification(identifier: String, typeID: Int) = Unit
-
-    private fun installedPackageNames(): List<String> =
-        service.packageManager.getInstalledApplicationsCompat()
-            .map(ApplicationInfo::packageName)
-            .toTrimmedNonEmptyDistinctList()
 
     private fun List<String>.forEachInstalledApplication(block: (String) -> Unit) {
         toTrimmedNonEmptyDistinctList().forEach { packageName ->
             try {
                 block(packageName)
-            } catch (_: PackageManager.NameNotFoundException) {
-                AndroidAppLogger.warn(LogTag, "VPN application is not installed: $packageName")
+            } catch (error: PackageManager.NameNotFoundException) {
+                if (packageName == service.packageName) throw error
+                AndroidAppLogger.warn(LogTag, "VPN application is not installed")
             }
         }
     }

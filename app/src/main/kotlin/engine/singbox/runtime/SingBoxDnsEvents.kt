@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.milliseconds
 
 private sealed interface DnsCallbackUpdate {
     data object Ready : DnsCallbackUpdate
@@ -50,7 +51,7 @@ private fun CommandClient.dnsEventCallbacks(token: String): Flow<DnsCallbackUpda
     }
 
     val handshake = launch {
-        delay(DnsHandshakeTimeoutMillis)
+        delay(DnsHandshakeTimeoutMillis.milliseconds)
         close(IOException("DNS events handshake timed out"))
     }
     val handler = java.lang.reflect.Proxy.newProxyInstance(

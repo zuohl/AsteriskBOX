@@ -6,16 +6,17 @@ package features.settings.sheets
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.collectAsState
 import app.AppState
 import app.LocalAppServices
 import app.LocalAppStateStore
 import engine.singbox.NetworkQualityExecutor
+import engine.singbox.NetworkQualityProgress
 import engine.singbox.ServiceNetworkQualityExecutor
 import engine.singbox.StandaloneNetworkQualityExecutor
 import engine.singbox.runtime.SingBoxRuntimeRepository
@@ -24,6 +25,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import ui.feedback.AndroidToastTipNotifier
+
+private const val NETWORK_QUALITY_DEFAULT_CONFIG_URL: String =
+    "https://mensura.cdn-apple.com/api/v1/gm/config"
+
+private const val NETWORK_QUALITY_DEFAULT_MAX_RUNTIME_SECONDS: Int = 20
 
 /**
  * In-memory controller for the network quality popup. Owns the live test
@@ -51,7 +57,7 @@ internal class NetworkQualityTestController {
     // ----- Live state ---------------------------------------------------------
     var running by mutableStateOf(false)
     var errorDialog by mutableStateOf<String?>(null)
-    val report = mutableStateOf(NetworkQualityReport())
+    val report = mutableStateOf(NetworkQualityProgress())
 
     // ----- Coroutine plumbing (not observable by Compose) --------------------
     private var job: Job? = null
@@ -83,7 +89,7 @@ internal class NetworkQualityTestController {
             StandaloneNetworkQualityExecutor()
         }
         running = true
-        report.value = NetworkQualityReport()
+        report.value = NetworkQualityProgress()
         errorDialog = null
         job = scope.launch {
             selected.run(
@@ -101,18 +107,7 @@ internal class NetworkQualityTestController {
                     errorDialog = progress.error
                     return@collect
                 }
-                report.value = NetworkQualityReport(
-                    idleLatencyMs = progress.idleLatencyMs,
-                    downloadCapacityBitsPerSecond = progress.downloadCapacityBitsPerSecond,
-                    uploadCapacityBitsPerSecond = progress.uploadCapacityBitsPerSecond,
-                    downloadRpm = progress.downloadRpm,
-                    uploadRpm = progress.uploadRpm,
-                    elapsedMs = progress.elapsedMs,
-                    downloadCapacityAccuracy = progress.downloadCapacityAccuracy,
-                    uploadCapacityAccuracy = progress.uploadCapacityAccuracy,
-                    downloadRpmAccuracy = progress.downloadRpmAccuracy,
-                    uploadRpmAccuracy = progress.uploadRpmAccuracy,
-                )
+                report.value = progress
                 if (progress.finished) {
                     running = false
                     tipNotifier.show(snackbarMessage)

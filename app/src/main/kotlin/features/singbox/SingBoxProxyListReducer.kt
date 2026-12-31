@@ -28,6 +28,24 @@ import engine.singbox.runtime.delayTestLeaf
 import features.proxy.ProxyLocateTarget
 import features.proxy.proxyNodeTarget
 
+internal enum class SingBoxProxyContentState {
+    ServiceStopped,
+    Loading,
+    Empty,
+    Ready,
+}
+
+internal fun resolveSingBoxProxyContentState(
+    serviceRunning: Boolean,
+    hasProxyGroups: Boolean,
+    refreshing: Boolean,
+): SingBoxProxyContentState = when {
+    !serviceRunning -> SingBoxProxyContentState.ServiceStopped
+    hasProxyGroups -> SingBoxProxyContentState.Ready
+    refreshing -> SingBoxProxyContentState.Loading
+    else -> SingBoxProxyContentState.Empty
+}
+
 internal enum class SingBoxProxyDelayStatus {
     NotTested,
     Testing,
@@ -179,7 +197,7 @@ internal fun resolveExpandableProxyLocateTarget(
     isExpanded: (SingBoxProxyGroup) -> Boolean,
 ): ProxyLocateTarget? {
     var itemIndex = 0
-    for ((group, nodes) in sections) {
+    for ([group, nodes] in sections) {
         if (group.name == targetGroupName) {
             val nodeIndex = currentNodeName
                 ?.takeIf(String::isNotBlank)

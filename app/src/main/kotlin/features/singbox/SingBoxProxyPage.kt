@@ -993,7 +993,7 @@ private fun SingBoxProxyGroupCard(
                 Text(
                     text = if (testing && testingTotal > 0) {
                         stringResource(
-                            R.string.sing_box_proxies_delay_testing_progress,
+                            R.string.common_progress_count,
                             testingCompleted.coerceAtMost(testingTotal),
                             testingTotal,
                         )
@@ -1357,27 +1357,11 @@ private fun SingBoxProxyOptionsMenu(
                     )
                     HorizontalDivider()
                     listOf(
-                        Triple(
-                            SingBoxProxyLayoutAuto,
-                            R.string.outbound_option_layout_auto,
-                            Icons.Rounded.AutoAwesome,
-                        ),
-                        Triple(
-                            SingBoxProxyLayoutSingle,
-                            R.string.outbound_option_layout_single,
-                            Icons.Rounded.ViewAgenda,
-                        ),
-                        Triple(
-                            SingBoxProxyLayoutDouble,
-                            R.string.outbound_option_layout_double,
-                            Icons.Rounded.ViewColumn,
-                        ),
-                        Triple(
-                            SingBoxProxyLayoutMultiple,
-                            R.string.outbound_option_layout_multiple,
-                            Icons.Rounded.GridView,
-                        ),
-                    ).forEach { [value, label, _] ->
+                        SingBoxProxyLayoutAuto to R.string.outbound_option_layout_auto,
+                        SingBoxProxyLayoutSingle to R.string.outbound_option_layout_single,
+                        SingBoxProxyLayoutDouble to R.string.outbound_option_layout_double,
+                        SingBoxProxyLayoutMultiple to R.string.outbound_option_layout_multiple,
+                    ).forEach { [value, label] ->
                         AsteriskDropdownMenuItem(
                             text = stringResource(label),
                             selected = layout == value,
@@ -1397,22 +1381,10 @@ private fun SingBoxProxyOptionsMenu(
                     )
                     HorizontalDivider()
                     listOf(
-                        Triple(
-                            SingBoxProxySortDefault,
-                            R.string.common_default,
-                            Icons.AutoMirrored.Rounded.Sort,
-                        ),
-                        Triple(
-                            SingBoxProxySortName,
-                            R.string.sing_box_proxies_option_sort_name,
-                            Icons.Rounded.SortByAlpha,
-                        ),
-                        Triple(
-                            SingBoxProxySortDelay,
-                            R.string.sing_box_proxies_option_sort_delay,
-                            Icons.Rounded.Speed,
-                        ),
-                    ).forEach { [value, label, _] ->
+                        SingBoxProxySortDefault to R.string.common_default,
+                        SingBoxProxySortName to R.string.sing_box_proxies_option_sort_name,
+                        SingBoxProxySortDelay to R.string.sing_box_proxies_option_sort_delay,
+                    ).forEach { [value, label] ->
                         AsteriskDropdownMenuItem(
                             text = stringResource(label),
                             selected = sort == value,
@@ -1624,7 +1596,7 @@ private fun ProxyFloatingActions(
                 val testingInProgress = testing && testingTotal > 0
                 val progressText = if (testingInProgress) {
                     stringResource(
-                        R.string.sing_box_proxies_delay_testing_progress,
+                        R.string.common_progress_count,
                         testingCompleted.coerceAtMost(testingTotal),
                         testingTotal,
                     )
@@ -1633,7 +1605,7 @@ private fun ProxyFloatingActions(
                 }
                 val widestProgressText = if (testingInProgress) {
                     stringResource(
-                        R.string.sing_box_proxies_delay_testing_progress,
+                        R.string.common_progress_count,
                         testingTotal,
                         testingTotal,
                     )

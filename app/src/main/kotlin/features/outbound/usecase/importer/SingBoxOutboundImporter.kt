@@ -8,19 +8,15 @@ import engine.singbox.config.SingBoxDeprecatedConfigValidator
 import engine.singbox.config.SingBoxJson
 import engine.singbox.config.normalizedOutboundOptions
 import engine.singbox.config.sanitizeOutboundXhttpUtls
+import engine.singbox.plugin.invalidSudokuField
 import engine.singbox.plugin.normalizedVlessTransport
 import engine.singbox.plugin.withPreferredVlessImportFlow
 import features.importing.ImportIssue
 import features.importing.ImportIssueReason
-import features.importing.ImportIssueSeverity
-import features.importing.ImportMutation
-import features.importing.ImportMutationCode
 import features.importing.ImportOutcome
-import features.importing.ImportStage
-import features.importing.importParseError
+import features.importing.ignoredSectionMutations
 import features.importing.requireImportCandidateCount
 import features.outbound.model.ImportedSingBoxOutbound
-import features.outbound.model.OutboundImportFormat
 import features.outbound.model.SupportedSingBoxProxyOutboundTypes
 import features.outbound.model.asOutboundConfig
 import features.outbound.model.withHysteria2ChromeParrotDefault
@@ -34,18 +30,10 @@ internal object SingBoxOutboundImporter {
         element: JsonElement,
         formatter: SingBoxOutboundConfigFormatter,
     ): ImportOutcome<ImportedSingBoxOutbound> {
-        val mutations = mutableListOf<ImportMutation>()
+        val mutations = ignoredSectionMutations(element, "outbounds")
         val outbounds = when (element) {
             is JsonObject -> {
                 if ("outbounds" in element) {
-                    element.keys
-                        .filterNot { key -> key == "outbounds" }
-                        .forEach { _ ->
-                            mutations += ImportMutation(
-                                code = ImportMutationCode.IGNORED_SECTION,
-                                message = "Ignored a top-level sing-box section",
-                            )
-                        }
                     element["outbounds"] as? JsonArray
                         ?: throw IllegalArgumentException(
                             "sing-box configuration must contain an outbounds array",
@@ -61,26 +49,13 @@ internal object SingBoxOutboundImporter {
         try {
             requireImportCandidateCount(outbounds.size)
         } catch (_: IllegalArgumentException) {
-            return ImportOutcome(
-                format = OutboundImportFormat.JSON,
-                detectedCount = outbounds.size,
-                accepted = emptyList(),
-                issues = listOf(
-                    ImportIssue(
-                        reason = ImportIssueReason.TOO_MANY_CANDIDATES,
-                        severity = ImportIssueSeverity.ERROR,
-                        stage = ImportStage.PARSE,
-                        message = "Import contains too many outbound candidates",
-                    ),
-                ),
-                mutations = mutations,
-            )
+            return tooManyOutboundCandidates(outbounds.size, mutations)
         }
         var ignoredExpectedCount = 0
         val accepted = outbounds.mapIndexedNotNull { index, item ->
             val outbound = item as? JsonObject
             if (outbound == null) {
-                issues += importParseError(
+                issues += ImportIssue(
                     reason = ImportIssueReason.INVALID_ENTRY,
                     sourceIndex = index,
                     message = "Outbound entry must be a JSON object",
@@ -89,7 +64,7 @@ internal object SingBoxOutboundImporter {
             }
             val type = outbound.stringOrNull("type")
             if (type.isNullOrBlank()) {
-                issues += importParseError(
+                issues += ImportIssue(
                     reason = ImportIssueReason.INVALID_FIELD,
                     sourceIndex = index,
                     message = "Outbound entry has no type",
@@ -101,10 +76,9 @@ internal object SingBoxOutboundImporter {
                 return@mapIndexedNotNull null
             }
             if (type !in SupportedSingBoxProxyOutboundTypes) {
-                issues += importParseError(
+                issues += ImportIssue(
                     reason = ImportIssueReason.UNSUPPORTED_TYPE,
                     sourceIndex = index,
-                    detectedType = type,
                     message = "Outbound type is not supported",
                 )
                 return@mapIndexedNotNull null
@@ -112,10 +86,9 @@ internal object SingBoxOutboundImporter {
             runCatching {
                 parsePreparedOutbound(outbound, index, formatter)
             }.getOrElse {
-                issues += importParseError(
+                issues += ImportIssue(
                     reason = ImportIssueReason.INVALID_ENTRY,
                     sourceIndex = index,
-                    detectedType = type,
                     message = "Outbound entry could not be normalized",
                 )
                 null
@@ -125,13 +98,10 @@ internal object SingBoxOutboundImporter {
         if (detectedCount == 0) {
             issues += ImportIssue(
                 reason = ImportIssueReason.NO_SUPPORTED_ITEMS,
-                severity = ImportIssueSeverity.ERROR,
-                stage = ImportStage.PARSE,
                 message = "No importable proxy outbounds were found",
             )
         }
         return ImportOutcome(
-            format = OutboundImportFormat.JSON,
             detectedCount = detectedCount,
             accepted = accepted,
             issues = issues,
@@ -149,6 +119,9 @@ internal object SingBoxOutboundImporter {
             .normalizedVlessTransport()
             .withPreferredVlessImportFlow()
             .withHysteria2ChromeParrotDefault()
+        if (prepared.stringOrNull("type") == "sudoku") {
+            require(prepared.invalidSudokuField() == null) { "Invalid Sudoku options" }
+        }
         val normalized = formatter.format(prepared)
         SingBoxDeprecatedConfigValidator.validate(normalized.asOutboundConfig())
         val type = normalized.stringOrNull("type")

@@ -26,7 +26,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -100,8 +99,10 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import ui.clipboard.getPlainText
 import ui.clipboard.setPlainText
+import ui.components.AsteriskBackButton
 import ui.components.AsteriskFilterChip
 import ui.components.AsteriskScaffold
+import ui.components.AsteriskCountedTitle
 import ui.components.AsteriskSearchTopAppBar
 import ui.components.AsteriskTopBarControls
 import ui.components.WarningConfirmDialog
@@ -335,71 +336,33 @@ internal fun OutboundListPage(
         }
     }
 
-    fun importQrCode() {
+    fun importFrom(source: ImportSource, read: suspend () -> String?) {
         launchOperation {
             try {
-                services.qrCodeScanner()
-                    ?.trim()
-                    ?.takeIf(String::isNotBlank)
-                    ?.let { importContent(it, ImportSource.QR_CODE) }
+                read()?.let { importContent(it, source) }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
                 services.tipNotifier.showError(
                     error,
                     importFailedMessage,
-                    importFailureContext(
-                        ImportOperation.OUTBOUND,
-                        ImportSource.QR_CODE,
-                        ImportStage.READ,
-                    ),
+                    importFailureContext(ImportOperation.OUTBOUND, source, ImportStage.READ),
                 )
             }
         }
     }
 
-    fun importClipboard() {
-        launchOperation {
-            try {
-                val content = clipboard.getPlainText().orEmpty()
-                require(content.isNotBlank()) { emptyClipboardMessage }
-                importContent(content, ImportSource.CLIPBOARD)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Throwable) {
-                services.tipNotifier.showError(
-                    error,
-                    importFailedMessage,
-                    importFailureContext(
-                        ImportOperation.OUTBOUND,
-                        ImportSource.CLIPBOARD,
-                        ImportStage.READ,
-                    ),
-                )
-            }
-        }
+    fun importQrCode() = importFrom(ImportSource.QR_CODE) {
+        services.qrCodeScanner()?.trim()?.takeIf(String::isNotBlank)
     }
 
-    fun importFile() {
-        launchOperation {
-            try {
-                val uri = services.importFilePicker() ?: return@launchOperation
-                val content = withContext(Dispatchers.IO) { context.readOutboundImportFile(uri) }
-                importContent(content, ImportSource.FILE)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Throwable) {
-                services.tipNotifier.showError(
-                    error,
-                    importFailedMessage,
-                    importFailureContext(
-                        ImportOperation.OUTBOUND,
-                        ImportSource.FILE,
-                        ImportStage.READ,
-                    ),
-                )
-            }
-        }
+    fun importClipboard() = importFrom(ImportSource.CLIPBOARD) {
+        clipboard.getPlainText().orEmpty().also { require(it.isNotBlank()) { emptyClipboardMessage } }
+    }
+
+    fun importFile() = importFrom(ImportSource.FILE) {
+        val uri = services.importFilePicker() ?: return@importFrom null
+        withContext(Dispatchers.IO) { context.readOutboundImportFile(uri) }
     }
 
     fun pingOutbounds(
@@ -442,30 +405,16 @@ internal fun OutboundListPage(
                     onQueryChange = { query = it },
                     placeholder = stringResource(R.string.outbound_search),
                     title = {
-                        Column {
-                            Text(stringResource(R.string.settings_outbound_management))
-                            val countEffectsMotion = AsteriskMotion.fastEffects<Float>()
-                            AnimatedContent(
-                                targetState = visibleCount,
-                                transitionSpec = AsteriskMotion.fadeThrough(countEffectsMotion),
-                                label = "outbound-count",
-                            ) { count ->
-                                Text(
-                                    text = pluralStringResource(R.plurals.outbound_count, count, count),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
+                        AsteriskCountedTitle(
+                            title = stringResource(R.string.settings_outbound_management),
+                            count = visibleCount,
+                            countRes = R.plurals.outbound_count,
+                            animationLabel = "outbound-count",
+                        )
                     },
                     navigationIcon = {
                         if (!embeddedInProxyTab) {
-                            IconButton(onClick = navigator::pop) {
-                                Icon(
-                                    Icons.AutoMirrored.Rounded.ArrowBack,
-                                    stringResource(R.string.common_back),
-                                )
-                            }
+                            AsteriskBackButton(onClick = navigator::pop)
                         }
                     },
                     actions = {
@@ -700,11 +649,7 @@ internal fun OutboundListPage(
             }
         },
     ) { innerPadding ->
-        val contentPadding = pageContentPaddingWithCutout(
-            innerPadding = innerPadding,
-            outerPadding = padding,
-            isWideScreen = isWideScreen,
-        )
+        val contentPadding = pageContentPaddingWithCutout(innerPadding, padding)
         if (groups.isEmpty()) {
             Column(
                 modifier = Modifier
@@ -767,23 +712,14 @@ internal fun OutboundListPage(
                     }
                 }
             }
-            val dragScrollThresholdBottomPadding =
-                pageListPadding(contentPadding).calculateBottomPadding()
             OutboundPage(
                 onInteractionCountChange = onChildInteractionChange,
-                outbounds = preview.items,
-                contentPadding = pageListPadding(
-                    contentPadding = contentPadding,
-                    bottomExtra = OutboundListBaseBottomExtraDp.dp,
-                ),
-                dragScrollThresholdBottomPadding = dragScrollThresholdBottomPadding,
+                preview = preview,
+                contentPadding = pageListPadding(contentPadding),
                 hasQuery = query.isNotBlank(),
                 columns = columns,
                 reorderEnabled = reorderEnabled,
                 pingState = pingState,
-                onMove = preview.onMove,
-                onDragStarted = preview.onDragStarted,
-                onDragStopped = preview.onDragStopped,
                 onEdit = { outbound ->
                     navigator.push(
                         Route.OutboundEdit(

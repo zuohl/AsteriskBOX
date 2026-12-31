@@ -30,7 +30,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -55,6 +54,7 @@ import app.navigation.Route
 import app.withPrunedManagedInboundReferences
 import data.backup.AppBackupRestorePreview
 import engine.proxy.ProxyServiceResult
+import engine.singbox.loadSingBoxConfigPreview
 import features.resources.runtime.singBoxRuleSetFiles
 import features.settings.sheets.externalInterfacesSummary
 import features.settings.sheets.ignoredInterfacesSummary
@@ -65,13 +65,16 @@ import features.settings.sheets.tunSettingsSummary
 import features.settings.sheets.tunSharedNetworkInterfacesSummary
 import features.settings.usecase.RootBootScriptResult
 import features.settings.usecase.SwitchRunModeResult
+import features.singbox.JsonPreviewDialog
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import ui.KeyColors
-import ui.components.AsteriskContentHeader
+import ui.components.AsteriskStatusRow
 import ui.components.AsteriskScaffold
 import ui.components.AsteriskSearchTopAppBar
-import ui.layout.LocalAdaptiveWindow
+import ui.layout.canShowTwoColumns
 import ui.layout.pageContentPaddingWithCutout
 import ui.layout.pageHorizontalPadding
 import ui.layout.rememberPageGutter
@@ -168,11 +171,7 @@ private fun SettingsContent(
     var pendingRestorePreview by remember {
         mutableStateOf<AppBackupRestorePreview?>(null)
     }
-    val contentPadding = pageContentPaddingWithCutout(
-        innerPadding = innerPadding,
-        outerPadding = outerPadding,
-        isWideScreen = isWideScreen,
-    )
+    val contentPadding = pageContentPaddingWithCutout(innerPadding, outerPadding)
     // Section titles and search results already provide their own top spacing.
     val listPadding = pageListPadding(contentPadding, topExtra = 0.dp)
 
@@ -313,7 +312,7 @@ private fun SettingsContent(
     val ebpfLocalDataPlane = appState.ebpfLocalDataPlane
     val ebpfLocalDnsMode = appState.ebpfLocalDnsMode
     val sheetState = rememberSettingsSheetState(updateAppState)
-    val nestedSearchEntries = if (searchQuery.isBlank()) emptyList() else settingsNestedSearchEntries(
+    val nestedSearchResults = if (searchQuery.isBlank()) emptyList() else settingsNestedSearchEntries(
         runMode = appState.runMode,
         onOpenDns = {
             navigator.push(Route.DnsManagement(openSettings = true))
@@ -328,7 +327,7 @@ private fun SettingsContent(
                 sheetState.openExternalInterfaces(appState)
             }
         },
-    )
+    ).filter { matchesSettingsQuery(it.title, it.parent, searchQuery) }
     val topLevelSearchItems = if (searchQuery.isBlank()) emptyList() else settingsTopLevelSearchItems(
         runMode = appState.runMode,
         enableIpv6 = appState.enableIpv6,
@@ -346,7 +345,7 @@ private fun SettingsContent(
         0
     } else {
         topLevelSearchItems.count { matchesSettingsQuery(it.title, it.summary, searchQuery) } +
-            filterSettingsSearchEntries(nestedSearchEntries, searchQuery).size
+            nestedSearchResults.size
     }
     val searchFocusState = reduceSettingsSearchFocusState(searchQuery, searchMatchCount)
 
@@ -355,8 +354,7 @@ private fun SettingsContent(
         val direction = LocalLayoutDirection.current
         val availableWidth = maxWidth - listPadding.calculateStartPadding(direction) -
             listPadding.calculateEndPadding(direction)
-        val useTwoColumns = LocalAdaptiveWindow.current.showTwoColumns && availableWidth >= 720.dp &&
-            LocalDensity.current.fontScale <= 1.3f && !hasSearch
+        val useTwoColumns = availableWidth >= 720.dp && canShowTwoColumns() && !hasSearch
         val gridPadding = if (isWideScreen) {
             PaddingValues(
                 start = listPadding.calculateStartPadding(direction),
@@ -467,6 +465,7 @@ private fun SettingsContent(
                     enableLocalDns = appState.enableLocalDns,
                     enableTrafficStatsNotification = appState.enableTrafficStatsNotification,
                     enableVpnPrivateAddressBypass = appState.enableVpnPrivateAddressBypass,
+                    enableVpnAppBypass = appState.enableVpnAppBypass,
                     enableVpnAppendHttpProxy = appState.enableVpnAppendHttpProxy,
                     enableVpnHevTun = appState.enableVpnHevTun,
                     enableAutoConnect = appState.enableAutoConnect,
@@ -477,7 +476,7 @@ private fun SettingsContent(
                     enableRootEbpfPrivateAddressBypass = appState.enableRootEbpfPrivateAddressBypass,
                     tunBypassRuleSetsSummary = tunBypassRuleSetsSummary,
                     enableIpv6 = appState.enableIpv6,
-                    enableRootDeepSleep = appState.enableRootDeepSleep,
+                    enableRootSleepSupport = appState.enableRootSleepSupport,
                     enableRootFakeIcmp = appState.enableRootFakeIcmp,
                     enableRootIpv6Disabler = appState.enableRootIpv6Disabler,
                     externalInterfacesSummary = externalInterfacesSummary,
@@ -495,6 +494,9 @@ private fun SettingsContent(
                     },
                     onEnableVpnPrivateAddressBypassChange = { enabled ->
                         updateAppState { state -> state.copy(enableVpnPrivateAddressBypass = enabled) }
+                    },
+                    onEnableVpnAppBypassChange = { enabled ->
+                        updateAppState { state -> state.copy(enableVpnAppBypass = enabled) }
                     },
                     onEnableVpnAppendHttpProxyChange = { enabled ->
                         updateAppState { state -> state.copy(enableVpnAppendHttpProxy = enabled) }
@@ -592,8 +594,8 @@ private fun SettingsContent(
                     onOpenTunBypassRuleSets = {
                         sheetState.openTunBypassRuleSets(appState)
                     },
-                    onEnableRootDeepSleepChange = { enabled ->
-                        updateAppState { state -> state.copy(enableRootDeepSleep = enabled) }
+                    onEnableRootSleepSupportChange = { enabled ->
+                        updateAppState { state -> state.copy(enableRootSleepSupport = enabled) }
                     },
                     onEnableRootFakeIcmpChange = { enabled ->
                         updateAppState { state -> state.copy(enableRootFakeIcmp = enabled) }
@@ -712,19 +714,17 @@ private fun SettingsContent(
             }
             if (searchQuery.isNotBlank()) {
                 item(key = "settings_nested_search_results", span = { GridItemSpan(maxLineSpan) }) {
-                    SettingsNestedSearchResults(
-                        query = searchQuery,
-                        entries = nestedSearchEntries,
-                    )
+                    SettingsNestedSearchResults(nestedSearchResults)
                 }
             }
             sections.addTo(this, useTwoColumns)
         }
         if (showConfigPreview) {
-            ConfigPreviewDialog(
-                appState = appState,
+            JsonPreviewDialog(
+                title = stringResource(R.string.settings_config_preview),
+                failureMessage = stringResource(R.string.settings_config_preview_failed),
                 onDismissRequest = { showConfigPreview = false },
-            )
+            ) { withContext(Dispatchers.IO) { loadSingBoxConfigPreview(context, appState) } }
         }
         SettingsBottomSheetsHost(
             appState = appState,
@@ -787,7 +787,7 @@ private fun SettingsSearchStatus(
     modifier: Modifier = Modifier,
 ) {
     val summary = when (state.status) {
-        SettingsSearchFocusStatus.Idle -> null
+        SettingsSearchFocusStatus.Idle -> return
         SettingsSearchFocusStatus.Matches -> pluralStringResource(
             R.plurals.settings_search_match_count,
             state.matchCount,
@@ -795,8 +795,8 @@ private fun SettingsSearchStatus(
         )
         SettingsSearchFocusStatus.NoResults -> stringResource(R.string.common_no_matches)
     }
-    AsteriskContentHeader(
+    AsteriskStatusRow(
         status = summary,
         modifier = modifier,
-    ) {}
+    )
 }

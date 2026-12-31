@@ -84,6 +84,7 @@ internal data class AppBackupSettings(
     val localProxyUsername: String = BackupDefaults.localProxyUsername,
     val localProxyPassword: String = BackupDefaults.localProxyPassword,
     val enableVpnPrivateAddressBypass: Boolean = BackupDefaults.enableVpnPrivateAddressBypass,
+    val enableVpnAppBypass: Boolean = BackupDefaults.enableVpnAppBypass,
     val enableVpnAppendHttpProxy: Boolean = BackupDefaults.enableVpnAppendHttpProxy,
     val enableVpnHevTun: Boolean = BackupDefaults.enableVpnHevTun,
     val tunMtu: String = BackupDefaults.tunMtu,
@@ -135,7 +136,7 @@ internal data class AppBackupSettings(
     @SerialName("ebpfBypassRuleSetTags")
     val legacyEbpfBypassRuleSetTags: List<String> = emptyList(),
     val tunBypassRuleSetTags: List<String>? = null,
-    val enableRootDeepSleep: Boolean = BackupDefaults.enableRootDeepSleep,
+    val enableRootSleepSupport: Boolean = BackupDefaults.enableRootSleepSupport,
     val enableRootFakeIcmp: Boolean = BackupDefaults.enableRootFakeIcmp,
     val enableRootIpv6Disabler: Boolean = BackupDefaults.enableRootIpv6Disabler,
     val socks5ProxyPort: String = BackupDefaults.socks5ProxyPort,

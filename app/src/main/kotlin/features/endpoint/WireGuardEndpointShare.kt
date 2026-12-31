@@ -3,15 +3,15 @@
 
 package features.endpoint
 
+import engine.singbox.ShareUriEndpoint
+import engine.singbox.buildShareUri
 import engine.singbox.config.SingBoxJson
+import engine.singbox.encodeShareComponent
+import engine.singbox.requireOnlyShareFields
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import utils.ShareUriEndpoint
 import utils.booleanOrFalse
-import utils.buildShareUri
-import utils.encodeShareComponent
 import utils.intOrZero
-import utils.requireOnlyShareFields
 import utils.stringListValue
 import utils.stringOrEmpty
 
@@ -49,6 +49,6 @@ internal fun wireGuardShareUrl(json: String, remarks: String): String? = runCatc
         parameters = parameters,
         remarks = remarks,
     )
-    require(WireGuardEndpointParser.parseUrlOutcomeOrNull(url)?.outcome?.accepted?.size == 1)
+    require(WireGuardEndpointParser.parseUrlOutcomeOrNull(url)?.accepted?.size == 1)
     url
 }.getOrNull()

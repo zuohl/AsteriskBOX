@@ -5,7 +5,6 @@ package features.routing
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,8 +30,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.R
 import ui.components.AsteriskExpressiveCard
-import ui.components.AsteriskOverflowMenuButton
 import ui.components.EditDeleteDropdownMenu
+import ui.components.ReorderableEditorColumn
+import ui.components.WarningConfirmDialog
 import ui.components.ruleEditorAnimatedListContentKey
 import ui.theme.AsteriskMotion
 import ui.icons.AsteriskIcons as Icons
@@ -42,7 +42,7 @@ import ui.icons.AsteriskIcons as Icons
  * type stays generic; callers describe how to read the fields the card shows.
  */
 @Composable
-internal fun <T> LogicalRuleConditionsCard(
+internal fun <T : Any> LogicalRuleConditionsCard(
     rules: List<T>,
     stableId: (T) -> Any,
     animationLabel: String,
@@ -50,12 +50,13 @@ internal fun <T> LogicalRuleConditionsCard(
     isLogical: (T) -> Boolean,
     remarks: (T) -> String,
     summary: @Composable (T) -> String,
+    onRulesChange: (List<T>) -> Unit,
     onAdd: () -> Unit,
     onEdit: (T) -> Unit,
-    onEnabledChange: (T, Boolean) -> Unit,
-    onDelete: (T) -> Unit,
+    withEnabled: (T, Boolean) -> T,
     structureError: (List<T>) -> Int? = { null },
 ) {
+    var pendingDelete by remember(rules) { mutableStateOf<T?>(null) }
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
@@ -119,16 +120,25 @@ internal fun <T> LogicalRuleConditionsCard(
                                 color = MaterialTheme.colorScheme.error,
                             )
                         }
-                        visibleRules.forEachIndexed { index, child ->
+                        ReorderableEditorColumn(
+                            items = visibleRules,
+                            onReorder = onRulesChange,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) { index, child, dragModifier ->
                             LogicalRuleConditionCard(
+                                modifier = dragModifier,
                                 title = remarks(child).takeIf(String::isNotBlank)
                                     ?: stringResource(R.string.routing_condition_number, index + 1),
                                 summary = summary(child),
                                 enabled = isEnabled(child),
                                 logical = isLogical(child),
                                 onEdit = { onEdit(child) },
-                                onEnabledChange = { enabled -> onEnabledChange(child, enabled) },
-                                onDelete = { onDelete(child) },
+                                onEnabledChange = { enabled ->
+                                    onRulesChange(rules.map { rule ->
+                                        if (stableId(rule) == stableId(child)) withEnabled(rule, enabled) else rule
+                                    })
+                                },
+                                onDelete = { pendingDelete = child },
                             )
                         }
                     }
@@ -136,10 +146,29 @@ internal fun <T> LogicalRuleConditionsCard(
             }
         }
     }
+    WarningConfirmDialog(
+        show = pendingDelete != null,
+        title = stringResource(R.string.routing_delete_condition_title),
+        summary = stringResource(
+            R.string.routing_delete_condition_message,
+            pendingDelete?.let(remarks)?.takeIf(String::isNotBlank)
+                ?: stringResource(R.string.routing_unnamed_condition),
+        ),
+        dismissText = stringResource(R.string.common_cancel),
+        confirmText = stringResource(R.string.common_delete),
+        onDismissRequest = { pendingDelete = null },
+        onConfirm = {
+            pendingDelete?.let { child ->
+                onRulesChange(rules.filterNot { stableId(it) == stableId(child) })
+            }
+            pendingDelete = null
+        },
+    )
 }
 
 @Composable
 private fun LogicalRuleConditionCard(
+    modifier: Modifier,
     title: String,
     summary: String,
     enabled: Boolean,
@@ -148,10 +177,9 @@ private fun LogicalRuleConditionCard(
     onEnabledChange: (Boolean) -> Unit,
     onDelete: () -> Unit,
 ) {
-    var menuExpanded by remember { mutableStateOf(false) }
     AsteriskExpressiveCard(
         onClick = onEdit,
-        modifier = Modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.68f),
+        modifier = modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.68f),
         // Nested inside the section card, so it stays one step below it.
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
     ) {
@@ -186,18 +214,10 @@ private fun LogicalRuleConditionCard(
                 checked = enabled,
                 onCheckedChange = onEnabledChange,
             )
-            Box {
-                AsteriskOverflowMenuButton(
-                    onClick = { menuExpanded = true },
-                    contentDescription = stringResource(R.string.common_more),
-                )
-                EditDeleteDropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false },
-                    onEdit = onEdit,
-                    onDelete = onDelete,
-                )
-            }
+            EditDeleteDropdownMenu(
+                onEdit = onEdit,
+                onDelete = onDelete,
+            )
         }
     }
 }

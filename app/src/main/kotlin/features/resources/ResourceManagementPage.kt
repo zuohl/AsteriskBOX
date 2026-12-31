@@ -23,6 +23,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -34,7 +35,6 @@ import app.CustomResourceFileState
 import app.CustomResourceFileStatus
 import app.LocalAppServices
 import app.LocalAppStateStore
-import app.LocalIsWideScreen
 import app.LocalNavigator
 import app.LocalUpdateAppState
 import app.R
@@ -48,18 +48,20 @@ import app.resourceFileUpdateSource
 import app.statusOf
 import app.withRemovedManagedResourceFiles
 import features.resources.runtime.ResourceFileBatchDownloadFailedException
+import features.singbox.JsonPreviewDialog
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import sh.calvin.reorderable.ReorderableItem
 import ui.layout.pageReadableWidth
+import ui.components.AsteriskBackButton
 import ui.components.AsteriskScaffold
 import ui.components.AsteriskTopAppBar
 import ui.components.SectionedLazyColumn
 import ui.components.animateDraggedCardLift
 import ui.components.draggedCardLift
 import ui.components.longPressReorderDragHandle
-import ui.components.rememberAsteriskReorderableLazyGridState
-import ui.components.rememberAsteriskReorderableLazyListState
+import sh.calvin.reorderable.rememberReorderableLazyGridState
+import sh.calvin.reorderable.rememberReorderableLazyListState
 import ui.components.verticalReorderScrollThresholdPadding
 import ui.components.rememberReorderPreview
 import ui.components.reorderByIds
@@ -74,7 +76,6 @@ import ui.icons.AsteriskIcons as Icons
 fun ResourceManagementPage(
     padding: PaddingValues,
 ) {
-    val isWideScreen = LocalIsWideScreen.current
     val navigator = LocalNavigator.current
     val stateStore = LocalAppStateStore.current
     val appState by stateStore.collectAppState()
@@ -414,8 +415,8 @@ fun ResourceManagementPage(
                         tipNotifier.showError(
                             error = batchError,
                             fallbackMessage = catalogPartialMessage.formatTemplate(
-                                "success" to batchError.succeededFileNames.size,
-                                "failed" to batchError.failures.size,
+                                "success" to batchError.succeededCount,
+                                "failed" to batchError.failedCount,
                             ),
                         )
                     }
@@ -444,12 +445,7 @@ fun ResourceManagementPage(
             AsteriskTopAppBar(
                 title = { Text(stringResource(R.string.settings_resource_management)) },
                 navigationIcon = {
-                    IconButton(onClick = { navigator.pop() }) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = stringResource(R.string.common_back),
-                        )
-                    }
+                    AsteriskBackButton(onClick = navigator::pop)
                 },
                 actions = {
                     IconButton(
@@ -469,11 +465,7 @@ fun ResourceManagementPage(
             )
         },
     ) { innerPadding ->
-        val contentPadding = pageContentPaddingWithCutout(
-            innerPadding = innerPadding,
-            outerPadding = padding,
-            isWideScreen = isWideScreen,
-        )
+        val contentPadding = pageContentPaddingWithCutout(innerPadding, padding)
         val listPadding = pageListPadding(contentPadding)
         val useResourceGrid = useWideResourceLayout()
         val builtInFiles = ResourceFileKind.entries.filter { useResourceGrid || it != ResourceFileKind.SingBoxCore }
@@ -482,6 +474,8 @@ fun ResourceManagementPage(
         val preview = rememberReorderPreview(
             items = customFiles,
             key = CustomResourceFileState::id,
+            // The grid has an overview and two titles. The list also has a core card and its title.
+            itemIndexOffset = builtInFiles.size + if (useResourceGrid) 3 else 5,
             enabled = reorderEnabled,
         ) { orderedIds ->
             updateAppState { state ->
@@ -497,28 +491,20 @@ fun ResourceManagementPage(
         val listState = rememberLazyListState()
         val gridState = rememberLazyGridState()
         val gridReorderState = if (useResourceGrid) {
-            rememberAsteriskReorderableLazyGridState(
+            rememberReorderableLazyGridState(
                 lazyGridState = gridState,
-                itemCount = preview.items.size,
-                // Overview and both section titles precede the custom cards.
-                indexOffset = 3 + builtInFiles.size,
                 scrollThresholdPadding = verticalReorderScrollThresholdPadding(listPadding),
-                onMove = preview.onMove,
-            )
+            ) { from, to -> preview.onMove(from.index, to.index) }
         } else {
             null
         }
         val listReorderState = if (useResourceGrid) {
             null
         } else {
-            rememberAsteriskReorderableLazyListState(
+            rememberReorderableLazyListState(
                 lazyListState = listState,
-                itemCount = preview.items.size,
-                // Overview, three titles, and the core card precede the resource files.
-                indexOffset = 5 + builtInFiles.size,
                 scrollThresholdPadding = verticalReorderScrollThresholdPadding(listPadding),
-                onMove = preview.onMove,
-            )
+            ) { from, to -> preview.onMove(from.index, to.index) }
         }
 
         @Composable
@@ -698,7 +684,7 @@ fun ResourceManagementPage(
                     items(preview.items.size, key = { "custom_resource_file_" + preview.items[it].id }) { index ->
                         val customFile = preview.items[index]
                         ReorderableItem(
-                            state = gridReorderState.reorderableState,
+                            state = gridReorderState,
                             key = "custom_resource_file_" + customFile.id,
                             modifier = Modifier.fillMaxWidth(),
                             animateItemModifier = Modifier.animateItem(),
@@ -710,9 +696,7 @@ fun ResourceManagementPage(
                                     .longPressReorderDragHandle(
                                         scope = this,
                                         enabled = reorderEnabled,
-                                        state = gridReorderState,
-                                        onDragStarted = preview.onDragStarted,
-                                        onDragStopped = preview.onDragStopped,
+                                        preview = preview,
                                     )
                                     .draggedCardLift(lift, cornerRadius = AsteriskShapeTokens.InnerContainerRadius),
                             )
@@ -748,7 +732,7 @@ fun ResourceManagementPage(
                         val key = "custom_resource_file_" + customFile.id
                         itemWithPadding(key = key) { itemPadding ->
                             ReorderableItem(
-                                state = listReorderState.reorderableState,
+                                state = listReorderState,
                                 key = key,
                                 modifier = itemPadding.fillMaxWidth(),
                                 animateItemModifier = Modifier.animateItem(),
@@ -759,9 +743,7 @@ fun ResourceManagementPage(
                                     Modifier.longPressReorderDragHandle(
                                         scope = this,
                                         enabled = reorderEnabled,
-                                        state = listReorderState,
-                                        onDragStarted = preview.onDragStarted,
-                                        onDragStopped = preview.onDragStopped,
+                                        preview = preview,
                                     ).draggedCardLift(lift, cornerRadius = AsteriskShapeTokens.InnerContainerRadius),
                                 )
                             }
@@ -771,7 +753,14 @@ fun ResourceManagementPage(
             }
         }
         previewingCustomResourceFile?.let { file ->
-            ResourceRuleSetPreviewDialog(file = file, onDismissRequest = { previewingCustomResourceFile = null })
+            key(file.id, file.name) {
+                JsonPreviewDialog(
+                    title = file.name,
+                    failureMessage = stringResource(R.string.settings_resource_rule_set_preview_failed),
+                    onDismissRequest = { previewingCustomResourceFile = null },
+                    showErrorDetails = true,
+                ) { resourceFileUseCase.readCustomRuleSetPreview(file) }
+            }
         }
         ResourceAutoUpdateSheet(
             show = showResourceAutoUpdateSheet,

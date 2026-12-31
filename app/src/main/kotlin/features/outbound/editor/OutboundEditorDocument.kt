@@ -5,7 +5,11 @@ package features.outbound.editor
 
 import engine.singbox.config.SingBoxDeprecatedConfigValidator
 import engine.singbox.config.SingBoxJson
+import engine.singbox.config.withoutObsoleteSudokuOptions
 import engine.singbox.isNonNegativeSingBoxDuration
+import engine.singbox.normalizeCertificateFingerprint
+import engine.singbox.plugin.SudokuV2TableModes
+import engine.singbox.plugin.invalidSudokuField
 import engine.singbox.plugin.normalizedVlessTransport
 import engine.singbox.plugin.usesXdriveTransport
 import features.outbound.model.HYSTERIA2_DISABLE_CHROME_PARROT
@@ -22,7 +26,6 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
-import utils.normalizeCertificateFingerprint
 
 internal data class OutboundEditorValidationError(
     val path: String,
@@ -72,6 +75,7 @@ internal data class OutboundEditorDocument(
             .orEmpty()
 
     private val usesRealm: Boolean get() = type == "hysteria2" && value["realm"] is JsonObject
+    private val usesSudokuV2: Boolean get() = type == "sudoku" && text("server_key").isNotBlank()
 
     // A stream override can select XDRIVE even when the transport field is empty.
     val usesXdrive = type == "vless" && runCatching { value.usesXdriveTransport(text("tag")) }.getOrDefault(false)
@@ -100,10 +104,10 @@ internal data class OutboundEditorDocument(
             return text("transport.header_type") == "http"
         }
         return field.conditions.all { condition ->
-            val value = if (condition.path == "version" && type == "http") {
-                effectiveHttpVersion().toString()
-            } else {
-                text(condition.path)
+            val value = when {
+                condition.path == "version" && type == "http" -> effectiveHttpVersion().toString()
+                condition.path == "version" && type == "sudoku" -> if (usesSudokuV2) "2" else "1"
+                else -> text(condition.path)
             }
             value in condition.values
         }
@@ -121,6 +125,7 @@ internal data class OutboundEditorDocument(
         } == true
 
     fun selectOptions(field: OutboundFieldSpec): List<String> {
+        if (usesSudokuV2 && field.path == "ascii") return SudokuV2TableModes
         if (type != "snell") return field.options
         val version = text("version").toIntOrNull() ?: return field.options
         return when {
@@ -134,6 +139,11 @@ internal data class OutboundEditorDocument(
         val fields = when (type) {
             "http" -> OutboundEditorRegistry.schema(type).sections
                 .first { it.section == OutboundEditorSection.HTTP_VERSION_OPTIONS }.fields
+            "sudoku" -> return if (usesSudokuV2) {
+                listOf("aead", "custom_tables", "enable_pure_downlink", "multiplex", "httpmask")
+            } else {
+                listOf("udp_mode", "conns", "httpht")
+            }
             "snell" -> OutboundEditorRegistry.schema(type).fields.filter { field ->
                 field.conditions.any { it.path == "version" }
             }
@@ -145,6 +155,12 @@ internal data class OutboundEditorDocument(
     fun configurationForExport(): JsonObject {
         val inactivePaths = inactiveOptionPaths()
         var result = if (inactivePaths.isEmpty()) value else JsonObject(value - inactivePaths)
+        // Keep partial decimals such as "0." intact while the user is typing.
+        if (type == "sudoku") {
+            text("padding_rate").trim().toDoubleOrNull()?.takeIf { it.isFinite() }?.let { rate ->
+                result = result.setPath("padding_rate", JsonPrimitive(rate))
+            }
+        }
         val tls = result["tls"] as? JsonObject
         if (tls != null) {
             result = when {
@@ -158,7 +174,7 @@ internal data class OutboundEditorDocument(
                 else -> result
             }
         }
-        return result.normalizedVlessTransport()
+        return result.withoutObsoleteSudokuOptions().normalizedVlessTransport()
     }
 
     fun setText(path: String, text: String): OutboundEditorDocument {
@@ -306,6 +322,11 @@ internal data class OutboundEditorDocument(
                     if (!text(field).isMieruCredential()) {
                         add(OutboundEditorValidationError(field, OutboundEditorValidationReason.INVALID_VALUE))
                     }
+                }
+            }
+            if (type == "sudoku") {
+                configurationForExport().invalidSudokuField()?.let { path ->
+                    add(OutboundEditorValidationError(path, OutboundEditorValidationReason.INVALID_VALUE))
                 }
             }
             if (type == "http") addAll(validateHttpOptions())

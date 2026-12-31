@@ -5,6 +5,7 @@ package features.endpoint
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.Text
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Card
@@ -25,7 +27,8 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import ui.components.AsteriskOverflowMenuButton
+import ui.components.AsteriskBackButton
+import ui.components.AsteriskCountedTitle
 import ui.components.AsteriskSearchTopAppBar
 import ui.components.AsteriskScaffold
 import androidx.compose.runtime.Composable
@@ -41,14 +44,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.LocalAppServices
 import app.LocalAppStateStore
-import app.LocalIsWideScreen
 import app.LocalNavigator
 import app.LocalUpdateAppState
 import app.SingBoxEndpointState
@@ -72,6 +73,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import app.R
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyGridState
 import ui.clipboard.getPlainText
 import ui.clipboard.setPlainText
 import ui.components.AsteriskInfoChip
@@ -79,10 +82,17 @@ import ui.components.EditDeleteDropdownMenu
 import ui.components.ManagementCardContent
 import ui.components.ManagementCardGrid
 import ui.components.WarningConfirmDialog
+import ui.components.animateDraggedCardLift
+import ui.components.draggedCardLift
+import ui.components.longPressReorderDragHandle
+import ui.components.rememberReorderPreview
+import ui.components.reorderByIds
 import ui.components.singBoxOptionLabel
+import ui.components.verticalReorderScrollThresholdPadding
 import ui.layout.pageContentPaddingWithCutout
 import ui.layout.pageListPadding
 import ui.theme.AsteriskMotion
+import ui.theme.AsteriskShapeTokens
 import ui.icons.AsteriskIcons as Icons
 
 @Composable
@@ -92,7 +102,6 @@ internal fun EndpointListPage(padding: PaddingValues) {
     val updateAppState = LocalUpdateAppState.current
     val navigator = LocalNavigator.current
     val services = LocalAppServices.current
-    val isWideScreen = LocalIsWideScreen.current
     val context = LocalContext.current
     val resources = LocalResources.current
     val clipboard = LocalClipboard.current
@@ -105,19 +114,21 @@ internal fun EndpointListPage(padding: PaddingValues) {
     }
     var qr by remember { mutableStateOf<Pair<String, String>?>(null) }
     var pendingDelete by remember { mutableStateOf<SingBoxEndpointState?>(null) }
-    val typeSearchLabels = SupportedSingBoxEndpointTypes.associateWith { type ->
-        endpointTypeTitle(type)
-    }
-    val visibleEndpoints = remember(appState.endpoints, query, typeSearchLabels) {
+    val typeLabels = SupportedSingBoxEndpointTypes.associateWith { endpointTypeTitle(it) }
+    val keyword = query.trim()
+    val visibleEndpoints = remember(appState.endpoints, keyword, typeLabels) {
+        if (keyword.isEmpty()) return@remember appState.endpoints
         appState.endpoints.filter { endpoint ->
-            endpoint.matchesQuery(query, typeSearchLabels[endpoint.type].orEmpty())
+            endpoint.remarks.contains(keyword, ignoreCase = true) ||
+                endpoint.type.contains(keyword, ignoreCase = true) ||
+                typeLabels[endpoint.type].orEmpty().contains(keyword, ignoreCase = true)
         }
     }
     val importFailedMessage = stringResource(R.string.endpoint_import_failed)
     val stateChangedMessage = stringResource(R.string.endpoint_import_state_changed)
     val emptyClipboardMessage = stringResource(R.string.common_clipboard_empty)
     val copiedMessage = stringResource(R.string.common_copied)
-    val countEffectsMotion = AsteriskMotion.fastEffects<Float>()
+    val importEffectsMotion = AsteriskMotion.fastEffects<Float>()
 
     suspend fun importContent(
         content: String,
@@ -230,28 +241,15 @@ internal fun EndpointListPage(padding: PaddingValues) {
                     onQueryChange = { query = it },
                     placeholder = stringResource(R.string.endpoint_search),
                     title = {
-                        Column {
-                            Text(stringResource(R.string.settings_endpoint_management))
-                            AnimatedContent(
-                                targetState = visibleEndpoints.size,
-                                transitionSpec = AsteriskMotion.fadeThrough(countEffectsMotion),
-                                label = "endpoint-count",
-                            ) { count ->
-                                Text(
-                                    pluralStringResource(R.plurals.endpoint_count, count, count),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
+                        AsteriskCountedTitle(
+                            title = stringResource(R.string.settings_endpoint_management),
+                            count = visibleEndpoints.size,
+                            countRes = R.plurals.endpoint_count,
+                            animationLabel = "endpoint-count",
+                        )
                     },
                     navigationIcon = {
-                        IconButton(onClick = navigator::pop) {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.ArrowBack,
-                                stringResource(R.string.common_back),
-                            )
-                        }
+                        AsteriskBackButton(onClick = navigator::pop)
                     },
                     actions = {
                         Box {
@@ -261,7 +259,7 @@ internal fun EndpointListPage(padding: PaddingValues) {
                             ) {
                                 AnimatedContent(
                                     targetState = importing,
-                                    transitionSpec = AsteriskMotion.fadeThrough(countEffectsMotion),
+                                    transitionSpec = AsteriskMotion.fadeThrough(importEffectsMotion),
                                     label = "endpoint-import-progress",
                                 ) { inProgress ->
                                     if (inProgress) {
@@ -361,34 +359,59 @@ internal fun EndpointListPage(padding: PaddingValues) {
             }
         },
     ) { innerPadding ->
-        val contentPadding = pageContentPaddingWithCutout(
-            innerPadding = innerPadding,
-            outerPadding = padding,
-            isWideScreen = isWideScreen,
-        )
-        ManagementCardGrid(contentPadding = pageListPadding(contentPadding)) { multiColumn ->
+        val contentPadding = pageListPadding(pageContentPaddingWithCutout(innerPadding, padding))
+        val gridState = rememberLazyGridState()
+        val reorderEnabled = keyword.isEmpty() && visibleEndpoints.size > 1 && !importing
+        val preview = rememberReorderPreview(
+            items = visibleEndpoints,
+            key = SingBoxEndpointState::id,
+            enabled = reorderEnabled,
+        ) { ids ->
+            updateAppState { state ->
+                state.copy(endpoints = state.endpoints.reorderByIds(ids, SingBoxEndpointState::id))
+            }
+            true
+        }
+        val reorderableState = rememberReorderableLazyGridState(
+            lazyGridState = gridState,
+            scrollThresholdPadding = verticalReorderScrollThresholdPadding(contentPadding),
+        ) { from, to -> preview.onMove(from.index, to.index) }
+        ManagementCardGrid(contentPadding = contentPadding, state = gridState) { multiColumn ->
             if (visibleEndpoints.isEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    EndpointEmptyState(hasQuery = query.isNotBlank())
+                    EndpointEmptyState(hasQuery = keyword.isNotEmpty())
                 }
             } else {
-                items(visibleEndpoints, key = SingBoxEndpointState::id) { endpoint ->
-                    EndpointCard(
-                        endpoint = endpoint,
-                        multiColumn = multiColumn,
-                        onEdit = {
-                            navigator.push(Route.EndpointEdit(endpointId = endpoint.id))
-                        },
-                        onShowQr = { qr = endpoint.remarks to it },
-                        onCopy = { url ->
-                            scope.launch {
-                                clipboard.setPlainText(url ?: endpointJsonForEditing(endpoint.json))
-                                services.tipNotifier.show(copiedMessage)
-                            }
-                        },
-                        onDelete = { pendingDelete = endpoint },
-                        modifier = Modifier.animateItem(),
-                    )
+                items(preview.items, key = SingBoxEndpointState::id) { endpoint ->
+                    ReorderableItem(
+                        state = reorderableState,
+                        key = endpoint.id,
+                        enabled = reorderEnabled,
+                        modifier = Modifier.fillMaxWidth(),
+                        animateItemModifier = Modifier.animateItem(),
+                    ) { isDragging ->
+                        EndpointCard(
+                            endpoint = endpoint,
+                            multiColumn = multiColumn,
+                            isDragging = isDragging && reorderEnabled,
+                            onEdit = {
+                                navigator.push(Route.EndpointEdit(endpointId = endpoint.id))
+                            },
+                            onShowQr = { qr = endpoint.remarks to it },
+                            onCopy = { url ->
+                                scope.launch {
+                                    clipboard.setPlainText(url ?: endpointJsonForEditing(endpoint.json))
+                                    services.tipNotifier.show(copiedMessage)
+                                }
+                            },
+                            onDelete = { pendingDelete = endpoint },
+                            modifier = Modifier.longPressReorderDragHandle(
+                                scope = this,
+                                enabled = reorderEnabled,
+                                preview = preview,
+                            ),
+                        )
+                    }
                 }
             }
         }
@@ -403,7 +426,7 @@ internal fun EndpointListPage(padding: PaddingValues) {
         summary = stringResource(
             R.string.endpoint_delete_message,
             pendingDelete?.remarks?.ifBlank {
-                pendingDelete?.type?.let(typeSearchLabels::get).orEmpty()
+                pendingDelete?.type?.let(typeLabels::get).orEmpty()
             }.orEmpty(),
         ),
         dismissText = stringResource(R.string.common_cancel),
@@ -435,64 +458,66 @@ internal fun EndpointListPage(padding: PaddingValues) {
 private fun EndpointCard(
     endpoint: SingBoxEndpointState,
     multiColumn: Boolean,
+    isDragging: Boolean,
     onEdit: () -> Unit,
     onCopy: (String?) -> Unit,
     onShowQr: (String) -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var menuExpanded by remember { mutableStateOf(false) }
+    val containerColor by animateColorAsState(
+        targetValue = if (isDragging) {
+            MaterialTheme.colorScheme.surfaceContainerHighest
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        animationSpec = AsteriskMotion.effects(),
+        label = "endpoint-card-color",
+    )
+    val lift = animateDraggedCardLift(isDragging, label = "endpoint-card")
     Card(
         onClick = onEdit,
-        modifier = modifier,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        modifier = modifier.draggedCardLift(lift, cornerRadius = AsteriskShapeTokens.InnerContainerRadius),
+        colors = CardDefaults.cardColors(containerColor = containerColor),
     ) {
         val type = endpointTypeTitle(endpoint.type)
         val title = endpoint.remarks.ifBlank { type }
         val menu: @Composable () -> Unit = {
-            Box {
-                AsteriskOverflowMenuButton(
-                    onClick = { menuExpanded = true },
-                    contentDescription = stringResource(R.string.common_more),
-                )
-                EditDeleteDropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false },
-                    onEdit = onEdit,
-                    onDelete = onDelete,
-                    showDividerBeforeDelete = false,
-                ) {
-                    if (menuExpanded && endpoint.type == "wireguard") {
-                        remember(endpoint.json, endpoint.remarks) {
-                            wireGuardShareUrl(endpoint.json, endpoint.remarks)
-                        }?.let { url ->
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.outbound_share_url)) },
-                                leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
-                                onClick = {
-                                    menuExpanded = false
-                                    onCopy(url)
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.outbound_share_qr)) },
-                                leadingIcon = { Icon(Icons.Rounded.QrCodeScanner, null) },
-                                onClick = {
-                                    menuExpanded = false
-                                    onShowQr(url)
-                                },
-                            )
-                        }
+            EditDeleteDropdownMenu(
+                onEdit = onEdit,
+                onDelete = onDelete,
+                showDividerBeforeDelete = false,
+            ) { dismiss ->
+                if (endpoint.type == "wireguard") {
+                    remember(endpoint.json, endpoint.remarks) {
+                        wireGuardShareUrl(endpoint.json, endpoint.remarks)
+                    }?.let { url ->
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.outbound_share_url)) },
+                            leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
+                            onClick = {
+                                dismiss()
+                                onCopy(url)
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.outbound_share_qr)) },
+                            leadingIcon = { Icon(Icons.Rounded.QrCodeScanner, null) },
+                            onClick = {
+                                dismiss()
+                                onShowQr(url)
+                            },
+                        )
                     }
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.outbound_share_json)) },
-                        leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
-                        onClick = {
-                            menuExpanded = false
-                            onCopy(null)
-                        },
-                    )
                 }
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.outbound_share_json)) },
+                    leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
+                    onClick = {
+                        dismiss()
+                        onCopy(null)
+                    },
+                )
             }
         }
         if (multiColumn) {
@@ -598,12 +623,4 @@ internal fun endpointTypeIcon(type: String): ImageVector = when (type) {
     "openvpn-client" -> Icons.Rounded.VpnLock
     "masque-client" -> Icons.Rounded.Router
     else -> Icons.Rounded.Router
-}
-
-private fun SingBoxEndpointState.matchesQuery(query: String, localizedType: String): Boolean {
-    val normalized = query.trim()
-    return normalized.isEmpty() ||
-        remarks.contains(normalized, ignoreCase = true) ||
-        type.contains(normalized, ignoreCase = true) ||
-        localizedType.contains(normalized, ignoreCase = true)
 }

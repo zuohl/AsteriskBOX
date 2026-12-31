@@ -33,6 +33,7 @@ internal data class VpnServiceStartConfig(
     val ipv6PrefixLength: Int = defaultIpv6TunAddress.prefixLength,
     val enableIpv6: Boolean = false,
     val bypassPrivateAddresses: Boolean = false,
+    val allowBypass: Boolean = false,
     val enableLocalDns: Boolean = true,
     val dnsServers: List<String>,
     val singBoxConfigPath: String,
@@ -49,20 +50,19 @@ internal object VpnSingBoxConfigFactory {
     fun create(
         context: Context,
         request: ProxyEngineStartRequest,
-        exposePorts: Boolean = true,
     ): VpnServiceStartConfig {
         val appState = request.appState
         val coreLogPaths = context.prepareSingBoxCoreLogPaths()
         val resourceFilePaths = context.prepareSingBoxResourceFilePaths()
         val tunOptions = appState.toTunOptions()
         val localProxyOptions = appState.toLocalProxyOptions()
-        val appendHttpProxyOptions = if (exposePorts && localProxyOptions.port > 0) {
+        val appendHttpProxyOptions = if (localProxyOptions.port > 0) {
             appState.toVpnAppendHttpProxyOptions(localProxyOptions)
         } else {
             VpnAppendHttpProxyOptions.Disabled
         }
         val configPath = File(resourceFilePaths.dataDir, "config.json").absolutePath
-        val compiled = SingBoxConfigCompiler.compileForRuntime(context, appState, exposePorts = exposePorts)
+        val compiled = SingBoxConfigCompiler.compileForRuntime(context, appState)
         // Built before anything is written: a missing plugin fails the start
         // without leaving a config whose envelope does not match it.
         val pluginEnvelope = context.buildPluginEnvelope(compiled.pluginPlans, compiled.pluginTarget)
@@ -83,6 +83,7 @@ internal object VpnSingBoxConfigFactory {
             ipv6Address = if (runtimeIpv6) tunOptions.ipv6Address.address else null,
             ipv6PrefixLength = tunOptions.ipv6Address.prefixLength,
             bypassPrivateAddresses = appState.enableVpnPrivateAddressBypass,
+            allowBypass = appState.enableVpnAppBypass,
             enableLocalDns = appState.enableLocalDns,
             dnsServers = tunOptions.dnsServers,
             singBoxConfigPath = configPath,

@@ -29,6 +29,9 @@ import utils.booleanOrNull
 import utils.decodePaddedBase64OrNull
 import utils.encodeUrlComponent
 import utils.intOrNull
+import utils.objectValue
+import utils.putIfNotBlank
+import utils.putStringArrayIfNotEmpty
 import utils.stringOrEmpty
 
 /**
@@ -224,8 +227,11 @@ private fun JsonObject.requireSupportedByPlugin(requirement: PluginRequirement, 
             "NaiveProxy plugin outbound $tag does not support QUIC"
         }
         // A reverse client publishes local services; a SOCKS hand-off has none.
-        PluginOutbounds.sudoku -> require((this["reverse"] as? JsonObject)?.get("routes").isEmptyValue()) {
-            "Sudoku plugin outbound $tag does not support reverse"
+        PluginOutbounds.sudoku -> {
+            require((this["reverse"] as? JsonObject)?.get("routes").isEmptyValue()) {
+                "Sudoku plugin outbound $tag does not support reverse"
+            }
+            invalidSudokuField()?.let { error("Sudoku outbound $tag has an invalid $it") }
         }
         PluginOutbounds.vless -> requireSupportedByVlessPlugin(tag)
     }
@@ -258,9 +264,7 @@ private fun buildPluginOutboundPlan(
             val fileName = "mieru_$socksPort.json"
             PluginOutboundPlan(
                 requirement = requirement,
-                tag = tag,
                 socksPort = socksPort,
-                mappingPort = mappingPort,
                 commandArguments = listOf("run"),
                 files = listOf(PluginFile(fileName, buildMieruConfig(outbound, tag, dialAddress, socksPort))),
                 environment = buildMap {
@@ -276,9 +280,7 @@ private fun buildPluginOutboundPlan(
             val fileName = "juicity_$socksPort.json"
             PluginOutboundPlan(
                 requirement = requirement,
-                tag = tag,
                 socksPort = socksPort,
-                mappingPort = mappingPort,
                 commandArguments = listOf("run", "-c", $$"${file:$$fileName}"),
                 files = listOf(
                     PluginFile(
@@ -313,9 +315,7 @@ private fun buildPluginOutboundPlan(
             )
             PluginOutboundPlan(
                 requirement = requirement,
-                tag = tag,
                 socksPort = socksPort,
-                mappingPort = mappingPort,
                 commandArguments = listOf("client", "--config", $$"${file:$$fileName}"),
                 files = files,
                 environment = buildMap {
@@ -328,9 +328,7 @@ private fun buildPluginOutboundPlan(
             val fileName = "sudoku_$socksPort.json"
             PluginOutboundPlan(
                 requirement = requirement,
-                tag = tag,
                 socksPort = socksPort,
-                mappingPort = mappingPort,
                 commandArguments = listOf("-c", $$"${file:$$fileName}"),
                 files = listOf(
                     PluginFile(
@@ -353,9 +351,7 @@ private fun buildPluginOutboundPlan(
             val fileName = "vless_$socksPort.json"
             PluginOutboundPlan(
                 requirement = requirement,
-                tag = tag,
                 socksPort = socksPort,
-                mappingPort = mappingPort,
                 commandArguments = listOf("-c", $$"${file:$$fileName}"),
                 files = listOf(
                     PluginFile(
@@ -378,9 +374,7 @@ private fun buildPluginOutboundPlan(
             val fileName = "naive_$socksPort.json"
             PluginOutboundPlan(
                 requirement = requirement,
-                tag = tag,
                 socksPort = socksPort,
-                mappingPort = mappingPort,
                 commandArguments = listOf($$"${file:$$fileName}"),
                 files = listOf(
                     PluginFile(
@@ -414,9 +408,7 @@ private fun buildPluginOutboundPlan(
             )
             PluginOutboundPlan(
                 requirement = requirement,
-                tag = tag,
                 socksPort = socksPort,
-                mappingPort = mappingPort,
                 commandArguments = listOf("-c", $$"${file:$$fileName}"),
                 files = files,
                 environment = emptyMap(),
@@ -670,11 +662,7 @@ private fun buildHysteria2Config(
     )
 }
 
-/**
- * Sudoku plugin config: the listener and dial target around a sing-box
- * `sudoku` outbound (SUDOKU-ASCII/sudoku-sing-box shape). Only fields the
- * plugin reads are copied, with editor strings coerced to JSON types.
- */
+/** Pass the selected protocol's options and the core's dial target to sudoku-plugin. */
 private fun buildSudokuConfig(
     outbound: JsonObject,
     tag: String,
@@ -682,10 +670,8 @@ private fun buildSudokuConfig(
     mappingAddress: String,
     protectPath: String,
 ): String {
-    val key = outbound.stringOrEmpty("key")
-    require(key.isNotBlank()) { "Sudoku outbound $tag needs a key" }
     fun JsonObjectBuilder.copyString(source: JsonObject, name: String) {
-        source.stringOrEmpty(name).takeIf(String::isNotBlank)?.let { value -> put(name, value) }
+        putIfNotBlank(name, source.stringOrEmpty(name))
     }
     fun JsonObjectBuilder.copyBoolean(source: JsonObject, name: String) {
         if (source[name] == null || source.stringOrEmpty(name).isBlank()) return
@@ -693,44 +679,34 @@ private fun buildSudokuConfig(
             ?: error("Sudoku outbound $tag has an invalid $name")
         put(name, value)
     }
-    fun JsonObjectBuilder.copyInt(name: String) {
-        if (outbound[name] == null || outbound.stringOrEmpty(name).isBlank()) return
-        val value = outbound.intOrNull(name) ?: error("Sudoku outbound $tag has an invalid $name")
-        put(name, value)
-    }
     val sudoku = buildJsonObject {
         put("type", "sudoku")
         put("tag", tag)
         put("server", outbound.stringOrEmpty("server"))
         put("server_port", outbound.intOrNull("server_port") ?: 0)
-        put("key", key)
-        copyString(outbound, "aead")
-        copyInt("padding_min")
-        copyInt("padding_max")
+        put("key", outbound.stringOrEmpty("key"))
         copyString(outbound, "ascii")
-        val tables = textList(outbound, "custom_tables").ifEmpty { textList(outbound, "custom_table") }
-        if (tables.isNotEmpty()) putJsonArray("custom_tables") { tables.forEach { table -> add(table) } }
+        if ("padding_rate" in outbound) put("padding_rate", outbound.stringOrEmpty("padding_rate").toDouble())
+        if ("server_key" in outbound) {
+            copyString(outbound, "server_key")
+            copyString(outbound, "udp_mode")
+            outbound.intOrNull("conns")?.let { put("conns", it) }
+            outbound.objectValue("httpht")?.let { put("httpht", sudokuHttphtOptions(it)) }
+            return@buildJsonObject
+        }
+        copyString(outbound, "aead")
+        putStringArrayIfNotEmpty("custom_tables", textList(outbound, "custom_tables"))
         copyBoolean(outbound, "enable_pure_downlink")
         copyString(outbound, "multiplex")
-        copyBoolean(outbound, "disable_http_mask")
-        listOf(
-            "http_mask_mode",
-            "http_mask_host",
-            "http_mask_path_root",
-            "http_mask_multiplex",
-            "http_mask_strategy",
-            "path_root",
-        ).forEach { name -> copyString(outbound, name) }
-        copyBoolean(outbound, "http_mask_tls")
-        (outbound["httpmask"] as? JsonObject)?.let { mask ->
-            putJsonObject("httpmask") {
-                put("disable", mask.booleanOrNull("disable") ?: false)
+        outbound.objectValue("httpmask")?.let { mask ->
+            val options = buildJsonObject {
+                copyBoolean(mask, "disable")
                 copyString(mask, "mode")
                 copyBoolean(mask, "tls")
                 copyString(mask, "host")
                 copyString(mask, "path_root")
-                copyString(mask, "multiplex")
             }
+            if (options.isNotEmpty()) put("httpmask", options)
         }
     }
     return encodeSingBoxJson(

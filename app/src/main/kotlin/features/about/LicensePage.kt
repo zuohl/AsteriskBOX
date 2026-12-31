@@ -10,10 +10,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import ui.icons.AsteriskIcons as Icons
 import androidx.compose.material3.Text
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import ui.components.AsteriskBackButton
 import ui.components.AsteriskSearchTopAppBar
 import ui.components.AsteriskScaffold
 import androidx.compose.material3.TextButton
@@ -29,7 +27,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import app.LocalIsWideScreen
 import app.LocalNavigator
 import app.R
 import features.about.license.Library
@@ -38,7 +35,7 @@ import ui.layout.pageContentPaddingWithCutout
 import ui.layout.pageListPadding
 import ui.layout.SingleColumnPageMaxWidth
 import ui.layout.singleColumnPageWidth
-import ui.components.AsteriskContentHeader
+import ui.components.AsteriskStatusRow
 
 private sealed interface LicenseLoadState {
     data object Loading : LicenseLoadState
@@ -50,7 +47,6 @@ private sealed interface LicenseLoadState {
 fun LicensePage(
     padding: PaddingValues,
 ) {
-    val isWideScreen = LocalIsWideScreen.current
     val navigator = LocalNavigator.current
     val appContext = LocalContext.current.applicationContext
     var query by remember { mutableStateOf("") }
@@ -62,7 +58,7 @@ fun LicensePage(
     ) {
         value = runCatching {
             appContext.assets.open("aboutlibraries.json").bufferedReader().use { reader ->
-                LicenseLoadState.Ready(decodeAboutLibraries(reader.readText()).libraries)
+                LicenseLoadState.Ready(decodeAboutLibraries(reader.readText()))
             }
         }.getOrElse { error ->
             LicenseLoadState.Failed(error.message.orEmpty())
@@ -82,23 +78,14 @@ fun LicensePage(
                     searchContentMaxWidth = SingleColumnPageMaxWidth,
                     title = { Text(stringResource(R.string.license_title)) },
                     navigationIcon = {
-                        IconButton(onClick = { navigator.pop() }) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = stringResource(R.string.common_back),
-                            )
-                        }
+                        AsteriskBackButton(onClick = navigator::pop)
                     },
                 )
             }
         },
     ) { innerPadding ->
         val contentPadding = pageListPadding(
-            pageContentPaddingWithCutout(
-                innerPadding = innerPadding,
-                outerPadding = padding,
-                isWideScreen = isWideScreen,
-            ),
+            pageContentPaddingWithCutout(innerPadding, padding),
         )
         LazyColumn(
             modifier = Modifier.singleColumnPageWidth(),
@@ -147,7 +134,7 @@ private fun LicenseLoadStatus(
         is LicenseLoadState.Failed -> loadState.message.ifBlank { stringResource(R.string.license_load_failed) }
         is LicenseLoadState.Ready -> return
     }
-    AsteriskContentHeader(
+    AsteriskStatusRow(
         status = summary,
         controls = {
             when (loadState) {
@@ -161,5 +148,5 @@ private fun LicenseLoadStatus(
                 is LicenseLoadState.Ready -> Unit
             }
         },
-    ) {}
+    )
 }

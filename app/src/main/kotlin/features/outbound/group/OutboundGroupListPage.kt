@@ -36,7 +36,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
@@ -44,7 +43,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.LocalAppServices
 import app.LocalAppStateStore
-import app.LocalIsWideScreen
 import app.LocalNavigator
 import app.LocalUpdateAppState
 import app.OutboundGroupState
@@ -88,20 +86,21 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import sh.calvin.reorderable.ReorderableItem
 import ui.clipboard.setPlainText
+import ui.components.AsteriskBackButton
 import ui.components.AsteriskConfigApplyBanner
 import ui.components.AsteriskScaffold
 import ui.components.AsteriskTopAppBar
 import ui.components.WarningConfirmDialog
 import ui.components.longPressReorderDragHandle
-import ui.components.rememberAsteriskReorderableLazyListState
+import sh.calvin.reorderable.rememberReorderableLazyListState
 import ui.components.rememberReorderPreview
 import ui.components.verticalReorderScrollThresholdPadding
-import ui.layout.LocalAdaptiveWindow
+import ui.layout.canShowTwoColumns
 import ui.layout.pageContentPaddingWithCutout
 import ui.layout.pageListPadding
 import ui.layout.pageReadableWidth
 import ui.theme.AsteriskMotion
-import utils.disambiguateName
+import features.subscription.disambiguateName
 import java.util.concurrent.atomic.AtomicBoolean
 import ui.icons.AsteriskIcons as Icons
 
@@ -118,13 +117,12 @@ internal fun OutboundGroupListPage(
     val services = LocalAppServices.current
     val resources = LocalResources.current
     val context = LocalContext.current
-    val isWideScreen = LocalIsWideScreen.current
     val scope = rememberCoroutineScope()
     var editorGroup by remember { mutableStateOf<OutboundGroupState?>(null) }
     var showGroupEditor by remember { mutableStateOf(createOnOpen) }
     var groupEditorDirty by remember { mutableStateOf(false) }
     var pendingGroupSwitchId by remember { mutableStateOf<Int?>(null) }
-    val inlineEditor = LocalAdaptiveWindow.current.showTwoColumns && LocalDensity.current.fontScale <= 1.3f
+    val inlineEditor = canShowTwoColumns()
     val showInlineEditor = showGroupEditor && inlineEditor
     var groupEditorSession by remember { mutableIntStateOf(0) }
     var savingGroupEditorSession by remember { mutableStateOf<Int?>(null) }
@@ -629,7 +627,7 @@ internal fun OutboundGroupListPage(
                     OutboundCommandResult.GroupsReordered,
                     OutboundCommandResult.ImportPersisted,
                     OutboundCommandResult.Reordered,
-                    is OutboundCommandResult.Saved,
+                    OutboundCommandResult.Saved,
                     -> error("Unexpected outbound group save result: $result")
                 }
             } finally {
@@ -776,14 +774,9 @@ internal fun OutboundGroupListPage(
                 },
                 navigationIcon = {
                     onBack?.let { navigateBack ->
-                        IconButton(onClick = {
+                        AsteriskBackButton(onClick = {
                             if (showInlineEditor) dismissGroupEditor() else navigateBack()
-                        }) {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.ArrowBack,
-                                stringResource(R.string.common_back),
-                            )
-                        }
+                        })
                     }
                 },
                 actions = {
@@ -808,11 +801,7 @@ internal fun OutboundGroupListPage(
             )
         },
     ) { innerPadding ->
-        val contentPadding = pageContentPaddingWithCutout(
-            innerPadding = innerPadding,
-            outerPadding = padding,
-            isWideScreen = isWideScreen,
-        )
+        val contentPadding = pageContentPaddingWithCutout(innerPadding, padding)
         val listContentPadding = pageListPadding(contentPadding)
         val layoutDirection = LocalLayoutDirection.current
         /*
@@ -869,12 +858,10 @@ internal fun OutboundGroupListPage(
         val outboundCountsByGroup = remember(appState.outbounds) {
             appState.outbounds.groupingBy(OutboundState::groupId).eachCount()
         }
-        val reorderableState = rememberAsteriskReorderableLazyListState(
+        val reorderableState = rememberReorderableLazyListState(
             lazyListState = listState,
-            itemCount = displayedGroups.size,
             scrollThresholdPadding = verticalReorderScrollThresholdPadding(groupListPadding),
-            onMove = preview.onMove,
-        )
+        ) { from, to -> preview.onMove(from.index, to.index) }
         val pageWidth by animateDpAsState(
             targetValue = if (showInlineEditor) 1160.dp else 920.dp,
             animationSpec = AsteriskMotion.fastSpatial(),
@@ -920,7 +907,7 @@ internal fun OutboundGroupListPage(
                             contentType = { "outbound-group" },
                         ) { group ->
                             ReorderableItem(
-                                state = reorderableState.reorderableState,
+                                state = reorderableState,
                                 key = group.id,
                                 modifier = Modifier.fillMaxWidth(),
                                 animateItemModifier = Modifier.animateItem(),
@@ -962,7 +949,7 @@ internal fun OutboundGroupListPage(
                                                     OutboundCommandResult.GroupsReordered,
                                                     OutboundCommandResult.ImportPersisted,
                                                     OutboundCommandResult.Reordered,
-                                                    is OutboundCommandResult.Saved,
+                                                    OutboundCommandResult.Saved,
                                                     is OutboundCommandResult.GroupSaved,
                                                     -> error("Unexpected outbound group enable result: $result")
                                                 }
@@ -992,9 +979,7 @@ internal fun OutboundGroupListPage(
                                         .longPressReorderDragHandle(
                                             scope = this,
                                             enabled = displayedGroups.size > 1,
-                                            state = reorderableState,
-                                            onDragStarted = preview.onDragStarted,
-                                            onDragStopped = preview.onDragStopped,
+                                            preview = preview,
                                         ),
                                 )
                             }
@@ -1113,7 +1098,7 @@ internal fun OutboundGroupListPage(
                         OutboundCommandResult.GroupsReordered,
                         OutboundCommandResult.ImportPersisted,
                         OutboundCommandResult.Reordered,
-                        is OutboundCommandResult.Saved,
+                        OutboundCommandResult.Saved,
                         is OutboundCommandResult.GroupSaved,
                         -> error("Unexpected outbound group delete result: $result")
                     }

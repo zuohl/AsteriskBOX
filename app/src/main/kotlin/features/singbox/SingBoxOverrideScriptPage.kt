@@ -40,6 +40,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ui.clipboard.setPlainText
+import ui.components.AsteriskBackButton
 import ui.components.AsteriskCodeActionButton
 import ui.components.AsteriskCodeSearchHost
 import ui.components.rememberAsteriskCodeSearchState
@@ -85,9 +86,9 @@ internal fun SingBoxOverrideScriptPage(padding: PaddingValues) {
             backdrop = backdrop,
             topBar = {
                 AsteriskTopAppBar(
-                    title = { Text(stringResource(R.string.singbox_override_script_title)) },
+                    title = { Text(stringResource(R.string.sing_box_override_script_title)) },
                     navigationIcon = {
-                        IconButton(
+                        AsteriskBackButton(
                             onClick = {
                                 when {
                                     codeSearch.active -> codeSearch.close()
@@ -95,16 +96,14 @@ internal fun SingBoxOverrideScriptPage(padding: PaddingValues) {
                                     else -> navigator.pop()
                                 }
                             },
-                        ) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.common_back))
-                        }
+                        )
                     },
                     actions = {
                         AsteriskCodeActionButton(
                             icon = Icons.Rounded.BugReport,
                             label = stringResource(
-                                if (debugging) R.string.singbox_override_script_debug_running
-                                else R.string.singbox_override_script_debug_run,
+                                if (debugging) R.string.sing_box_override_script_debug_running
+                                else R.string.sing_box_override_script_debug_run,
                             ),
                             loading = debugging,
                             onClick = {
@@ -153,7 +152,7 @@ internal fun SingBoxOverrideScriptPage(padding: PaddingValues) {
                 supportingContent = {
                     SettingsSectionCard {
                         SettingsSwitchRow(
-                            title = stringResource(R.string.singbox_override_script_enable),
+                            title = stringResource(R.string.sing_box_override_script_enable),
                             icon = Icons.Rounded.Code,
                             checked = scriptEnabled,
                             onCheckedChange = { scriptEnabled = it },

@@ -15,16 +15,13 @@ import engine.singbox.config.SingBoxDeprecatedConfigValidator
 import engine.singbox.config.SingBoxJson
 import features.importing.ImportIssue
 import features.importing.ImportIssueReason
-import features.importing.ImportIssueSeverity
 import features.importing.ImportLimitException
-import features.importing.ImportMutation
-import features.importing.ImportMutationCode
 import features.importing.ImportOutcome
-import features.importing.ImportStage
 import features.importing.IndexedImportCandidate
 import features.importing.deduplicateImportCandidates
 import features.importing.importFingerprint
-import features.importing.importParseError
+import features.importing.ignoredSectionMutations
+import features.importing.removedManagedReferenceMutations
 import features.importing.requireImportCandidateCount
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -32,7 +29,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import utils.hasNonBlankString
 import utils.stringOrNull
 
 internal data class ImportedSingBoxEndpoint(
@@ -74,16 +70,10 @@ internal object SingBoxEndpointImporter {
     fun parseImportOutcome(content: String): ImportOutcome<ImportedSingBoxEndpoint> {
         require(content.isNotBlank()) { "Endpoint import content is empty" }
         val element = SingBoxJson.parseToJsonElement(content)
-        val mutations = mutableListOf<ImportMutation>()
+        val mutations = ignoredSectionMutations(element, "endpoints")
         val endpoints = when (element) {
             is JsonArray -> element
             is JsonObject -> if ("endpoints" in element) {
-                element.keys.filterNot { it == "endpoints" }.forEach {
-                    mutations += ImportMutation(
-                        code = ImportMutationCode.IGNORED_SECTION,
-                        message = "Ignored a top-level sing-box section",
-                    )
-                }
                 element["endpoints"] as? JsonArray
                     ?: throw IllegalArgumentException(
                         "sing-box configuration must contain an endpoints array",
@@ -97,14 +87,11 @@ internal object SingBoxEndpointImporter {
             requireImportCandidateCount(endpoints.size)
         } catch (error: ImportLimitException) {
             return ImportOutcome(
-                format = EndpointImportFormat.JSON,
                 detectedCount = endpoints.size,
                 accepted = emptyList(),
                 issues = listOf(
                     ImportIssue(
                         reason = error.reason,
-                        severity = ImportIssueSeverity.ERROR,
-                        stage = ImportStage.PARSE,
                         message = error.message ?: "Endpoint import contains too many candidates",
                     ),
                 ),
@@ -115,7 +102,7 @@ internal object SingBoxEndpointImporter {
         val imported = endpoints.mapIndexedNotNull { index, item ->
             val endpoint = item as? JsonObject
             if (endpoint == null) {
-                issues += importParseError(
+                issues += ImportIssue(
                     reason = ImportIssueReason.INVALID_ENTRY,
                     sourceIndex = index,
                     message = "Endpoint entry must be a JSON object",
@@ -124,7 +111,7 @@ internal object SingBoxEndpointImporter {
             }
             val type = endpoint.stringOrNull("type")
             if (type.isNullOrBlank()) {
-                issues += importParseError(
+                issues += ImportIssue(
                     reason = ImportIssueReason.INVALID_FIELD,
                     sourceIndex = index,
                     message = "Endpoint entry has no type",
@@ -132,11 +119,10 @@ internal object SingBoxEndpointImporter {
                 return@mapIndexedNotNull null
             }
             if (type !in SupportedSingBoxEndpointTypes) {
-                issues += importParseError(
+                issues += ImportIssue(
                     reason = ImportIssueReason.UNSUPPORTED_TYPE,
                     sourceIndex = index,
                     message = "Endpoint type is not supported",
-                    detectedType = type,
                 )
                 return@mapIndexedNotNull null
             }
@@ -146,11 +132,10 @@ internal object SingBoxEndpointImporter {
                 )
             }
             if (validation.isFailure) {
-                issues += importParseError(
+                issues += ImportIssue(
                     reason = ImportIssueReason.UNSUPPORTED_OPTION,
                     sourceIndex = index,
                     message = "Endpoint entry uses deprecated or unsupported options",
-                    detectedType = type,
                 )
                 return@mapIndexedNotNull null
             }
@@ -170,13 +155,10 @@ internal object SingBoxEndpointImporter {
         if (endpoints.isEmpty()) {
             issues += ImportIssue(
                 reason = ImportIssueReason.NO_SUPPORTED_ITEMS,
-                severity = ImportIssueSeverity.ERROR,
-                stage = ImportStage.PARSE,
                 message = "No endpoints were found in the JSON document",
             )
         }
         return ImportOutcome(
-            format = EndpointImportFormat.JSON,
             detectedCount = endpoints.size,
             accepted = imported,
             issues = issues,
@@ -184,6 +166,8 @@ internal object SingBoxEndpointImporter {
         )
     }
 }
+
+private fun tailscaleStateDirectory(id: Int): String = "tailscale-$id"
 
 internal fun AppState.withImportedEndpoints(
     imported: List<ImportedSingBoxEndpoint>,
@@ -216,12 +200,19 @@ internal fun AppState.withImportedEndpoints(
     val dnsServerReferences = buildSet {
         addAll(dnsServers.map { server -> server.tag })
     }
+    // Persist separate identities when adding peers. Reordering or deleting another
+    // endpoint must never change which Tailscale login this endpoint uses.
+    val hasMultipleTailscaleEndpoints = endpoints.any { it.type == "tailscale" } ||
+        imported.count { it.type == "tailscale" } > 1
     val added = assigned.map { [endpoint, endpointId] ->
         val source = SingBoxJson.parseToJsonElement(endpoint.json) as? JsonObject
             ?: throw IllegalArgumentException("Endpoint must be a JSON object")
         val normalized = source.toMutableMap().apply {
             put("type", JsonPrimitive(endpoint.type))
             put("tag", JsonPrimitive(managedEndpointTag(endpointId, endpoint.remarks)))
+            if (hasMultipleTailscaleEndpoints && endpoint.type == "tailscale" && "state_directory" !in source) {
+                put("state_directory", JsonPrimitive(tailscaleStateDirectory(endpointId)))
+            }
             rewriteManagedReference(
                 field = "detour",
                 importedTagMap = importedTagMap,
@@ -258,8 +249,18 @@ internal data class EndpointImportPlan(
 internal fun AppState.planEndpointImport(
     parsed: ImportOutcome<ImportedSingBoxEndpoint>,
 ): EndpointImportPlan {
-    val existing = endpoints.mapTo(mutableSetOf()) { endpoint ->
-        importFingerprint(endpoint.type, endpoint.remarks, endpoint.json)
+    val existing = buildSet {
+        for (endpoint in endpoints) {
+            val json = SingBoxJson.parseToJsonElement(endpoint.json)
+            add(importFingerprint(endpoint.type, endpoint.remarks, json))
+            // A repeat import can omit the directory we assigned on the first import.
+            if (
+                endpoint.type == "tailscale" && json is JsonObject &&
+                json.stringOrNull("state_directory") == tailscaleStateDirectory(endpoint.id)
+            ) {
+                add(importFingerprint(endpoint.type, endpoint.remarks, JsonObject(json - "state_directory")))
+            }
+        }
     }
     val deduplicated = deduplicateImportCandidates(
         candidates = parsed.accepted.map { endpoint ->
@@ -269,14 +270,10 @@ internal fun AppState.planEndpointImport(
     ) { endpoint ->
         importFingerprint(endpoint.type, endpoint.remarks, endpoint.json)
     }
-    val outcome = ImportOutcome(
-        format = parsed.format,
-        detectedCount = parsed.detectedCount,
+    val outcome = parsed.copy(
         accepted = deduplicated.accepted,
         duplicateCount = parsed.duplicateCount + deduplicated.duplicateCount,
-        issues = parsed.issues,
         mutations = parsed.mutations + deduplicated.mutations,
-        priorOmittedDetailCount = parsed.omittedDetailCount,
     )
     if (outcome.accepted.isEmpty()) {
         return EndpointImportPlan(this, outcome, committed = false)
@@ -284,45 +281,17 @@ internal fun AppState.planEndpointImport(
     val applied = withImportedEndpoints(outcome.accepted)
     val stored = applied.endpoints.takeLast(outcome.accepted.size)
     val referenceMutations = outcome.accepted.zip(stored).flatMap { [source, target] ->
-        val sourceJson = SingBoxJson.parseToJsonElement(source.json) as? JsonObject
-            ?: return@flatMap emptyList()
-        val targetJson = SingBoxJson.parseToJsonElement(target.json) as? JsonObject
-            ?: return@flatMap emptyList()
-        buildList {
-            if (sourceJson.hasNonBlankString("detour") && !targetJson.hasNonBlankString("detour")) {
-                add(
-                    ImportMutation(
-                        code = ImportMutationCode.REMOVED_DETOUR,
-                        sourceIndex = source.sourceIndex,
-                        message = "Removed an unresolved endpoint detour",
-                    ),
-                )
-            }
-            if (
-                sourceJson.hasNonBlankString("domain_resolver") &&
-                !targetJson.hasNonBlankString("domain_resolver")
-            ) {
-                add(
-                    ImportMutation(
-                        code = ImportMutationCode.REMOVED_DOMAIN_RESOLVER,
-                        sourceIndex = source.sourceIndex,
-                        message = "Removed an unresolved endpoint domain resolver",
-                    ),
-                )
-            }
-        }
+        removedManagedReferenceMutations(
+            sourceJson = source.json,
+            storedJson = target.json,
+            sourceIndex = source.sourceIndex,
+            detourMessage = "Removed an unresolved endpoint detour",
+            resolverMessage = "Removed an unresolved endpoint domain resolver",
+        )
     }
     return EndpointImportPlan(
         state = applied,
-        outcome = ImportOutcome(
-            format = outcome.format,
-            detectedCount = outcome.detectedCount,
-            accepted = outcome.accepted,
-            duplicateCount = outcome.duplicateCount,
-            issues = outcome.issues,
-            mutations = outcome.mutations + referenceMutations,
-            priorOmittedDetailCount = outcome.omittedDetailCount,
-        ),
+        outcome = outcome.copy(mutations = outcome.mutations + referenceMutations),
         committed = true,
     )
 }

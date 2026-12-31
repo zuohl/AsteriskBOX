@@ -16,6 +16,7 @@ import app.effectiveFakeIpEnabled
 import app.managedRuleSetChoices
 import app.modes.RunModeEbpf
 import app.modes.RunModeTun
+import app.modes.RunModeVpnService
 import app.modes.isRootRunMode
 import app.modes.usesRootSocksBridge
 import app.withCanonicalManagedTagReferences
@@ -38,11 +39,15 @@ import features.resources.runtime.singBoxHostsFiles
 import features.resources.runtime.singBoxRuleSetFiles
 import features.resources.runtime.skipsBundledCoreConfigCheck
 import features.resources.singBoxRuleSetFormatOrNull
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import utils.hasNonBlankString
+import utils.objectValue
 import java.io.File
 
 internal const val APP_GLOBAL_SELECTOR = ManagedGlobalSelectorTag
@@ -52,14 +57,6 @@ internal const val APP_DIRECT_OUTBOUND = ManagedDirectOutboundTag
 internal const val APP_ROOT_INBOUND = ManagedRootInboundTag
 
 internal object SingBoxConfigCompiler {
-    fun compile(
-        context: Context,
-        appState: AppState,
-        runMode: Int = appState.runMode,
-        exposePorts: Boolean = true,
-        customResourceFileOverrides: Map<Int, File> = emptyMap(),
-    ): String = compileForRuntime(context, appState, runMode, exposePorts, customResourceFileOverrides).config
-
     internal data class CompiledSingBoxConfig(
         val config: String,
         /** Plugin processes the config's plugin outbounds hand off to; empty without any. */
@@ -75,11 +72,9 @@ internal object SingBoxConfigCompiler {
     fun compileForRuntime(
         context: Context,
         appState: AppState,
-        runMode: Int = appState.runMode,
-        exposePorts: Boolean = true,
-        customResourceFileOverrides: Map<Int, File> = emptyMap(),
     ): CompiledSingBoxConfig {
-        val generated = generate(context, appState, runMode, exposePorts, customResourceFileOverrides)
+        val runMode = appState.runMode
+        val generated = generate(context, appState)
         val overridden = applySingBoxConfigOverride(
             generated, appState.enableConfigOverrideScript, appState.configOverrideScript,
         )
@@ -90,14 +85,15 @@ internal object SingBoxConfigCompiler {
         }
         // Plugin outbounds are compiled after the script so it can add them like any other outbound.
         val pluginTarget = context.pluginTarget(runMode)
-        val bridge = if (exposePorts) appState.flowMetadataPort(runMode)?.let(context::flowMetadataOptions) else null
+        val bridge = appState.flowMetadataPort(runMode)?.let(context::flowMetadataOptions)
         val reservedPorts = buildSet {
             bridge?.port?.let(::add)
             if (runMode == RunModeBpf2Socks) add(appState.bpf2SocksBridgePortValue())
             add(appState.singBoxControlConfig().port)
         }
         val compiled = compilePluginOutbounds(root, appState.pluginProtocols, pluginTarget, reservedPorts)
-        val runtime = if (bridge == null) compiled.root else compiled.root.withFlowMetadata(bridge)
+        val config = if (bridge == null) compiled.root else compiled.root.withFlowMetadata(bridge)
+        val runtime = if (runMode == RunModeVpnService) config.withVpnSocketProtection() else config
         val encoded = if (bridge == null) encodeSingBoxJson(runtime) else runtime.toString()
         if (!context.skipsBundledCoreConfigCheck(runMode)) SingBoxConfigChecker.check(runtime, encoded)
         return CompiledSingBoxConfig(encoded, compiled.plans, pluginTarget, bridge)
@@ -106,10 +102,10 @@ internal object SingBoxConfigCompiler {
     internal fun generate(
         context: Context,
         appState: AppState,
-        runMode: Int = appState.runMode,
         exposePorts: Boolean = true,
         customResourceFileOverrides: Map<Int, File> = emptyMap(),
     ): JsonObject {
+        val runMode = appState.runMode
         val canonicalState = appState.withCanonicalManagedTagReferences()
         val filesByName = context.singBoxRuleSetFiles(canonicalState.customResourceFiles)
             .associateByTo(linkedMapOf()) { file -> file.name.lowercase() }
@@ -197,6 +193,7 @@ internal object SingBoxConfigCompiler {
         val outboundResult = SingBoxOutboundCompiler.compile(appState)
         val route = SingBoxRouteCompiler.compile(
             appState = appState,
+            runMode = runMode,
             managedRuleSets = managedRuleSets,
             availableOutboundTags = outboundResult.availableTags,
             dnsEnabled = dnsResult != null,
@@ -223,6 +220,30 @@ internal object SingBoxConfigCompiler {
         }
         SingBoxDeprecatedConfigValidator.validate(runtime)
         return runtime
+    }
+}
+
+// Apply after overrides and plugin expansion. Both native TUN and HEV rely on libbox
+// installing the platform protect(fd) callback on the sockets that actually dial out.
+private fun JsonObject.withVpnSocketProtection(): JsonObject {
+    val route = objectValue("route") ?: buildJsonObject {}
+    checkVpnDialers(this["outbounds"] as? JsonArray, "outbounds")
+    checkVpnDialers(this["endpoints"] as? JsonArray, "endpoints")
+    checkVpnDialers(objectValue("dns")?.get("servers") as? JsonArray, "dns.servers")
+    val vpnRoute = route.updated("auto_detect_interface", JsonPrimitive(true))
+        .updated("override_android_vpn", null)
+    return updated("route", vpnRoute)
+}
+
+private fun checkVpnDialers(entries: JsonArray?, path: String) {
+    entries?.forEachIndexed { index, entry ->
+        val dialer = entry as? JsonObject ?: return@forEachIndexed
+        // Explicit bindings skip the protected default dialer. Do not silently discard them.
+        for (field in listOf("bind_interface", "inet4_bind_address", "inet6_bind_address", "netns")) {
+            require(!dialer.hasNonBlankString(field)) {
+                "VPN socket protection is incompatible with $path[$index].$field"
+            }
+        }
     }
 }
 
